@@ -14,7 +14,6 @@ const strokes = {
   back:'M20 12H4m7 7-7-7 7-7',
   arrow:'M4 12h16m-7-7 7 7-7 7',
   sort:'M3 5h12M3 11h9M3 17h6M18 8v13m-4-4 4 4 4-4',
-  settings:'M4 5h16M4 12h16M4 19h16M8 3v4m8 3v4m-6 3v4',
   file:'M5 2h9l5 5v15H5ZM14 2v6h5M9 13h6m-6 4h5',
   archive:'M3 3h18v5H3zM5 8v13h14V8m-9 5h4',
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',

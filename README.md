@@ -1,6 +1,6 @@
 # CloudSite 软件资源库
 
-[浏览软件库](https://cloud.netioi.com/) · [管理后台](https://cloud.netioi.com/admin) · [Apache-2.0](LICENSE)
+[浏览软件库](https://cloud.netioi.com/) · [Apache-2.0](LICENSE)
 
 CloudSite 把 OpenList 上的软件目录整理成可搜索、可分享的资源库。访客可以按分类、版本或文件名查找软件，从详情页获取八位短链接。下载时，CloudSite 校验资源并返回 302，浏览器直接从 115 CDN 获取文件。应用服务器只处理目录和跳转请求。
 
@@ -59,7 +59,7 @@ http:
           - url: http://cloudsite-software-hub:8787
 ```
 
-打开 `/admin`，使用服务器 `deploy/.env` 中的 `ADMIN_PASSWORD` 登录，首次执行“全量复核”。大型目录可能需要数分钟。若中间代理超时，先查看同步日志和后台列表，再决定是否重试。
+公开页面不显示后台入口。管理员直接访问 `/admin`，使用服务器 `deploy/.env` 中的 `ADMIN_PASSWORD` 登录，首次执行“全量复核”。大型目录可能需要数分钟。若中间代理超时，先查看同步日志和后台列表，再决定是否重试。
 
 ## 登录、限流和数据
 

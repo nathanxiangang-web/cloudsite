@@ -77,6 +77,22 @@ async function setup(t, config={}) {
   return {mock,api,start,login,edit,admin,publish,sync,state:() => readFileSync(join(dir,'catalog.json'),'utf8')};
 }
 
+test('public pages omit admin navigation while direct login and session checks still work',async t=>{
+  const {api,publish,login}=await setup(t);
+  const id=await publish();
+  const {shareCode}=(await api('/api/resources/'+id)).body;
+  await api('/api/admin/logout','POST');
+  for (const path of ['/','/resource/'+id,'/s/'+shareCode,'/share/'+id]) {
+    const page=await api(path);
+    assert.equal(page.status,200);
+    assert.doesNotMatch(page.text,/管理后台|manageLink|href=["']\/admin/i);
+  }
+  assert.match((await api('/admin')).text,/管理员登录/);
+  assert.equal((await api('/api/admin/resources')).status,401);
+  assert.equal((await login()).status,200);
+  assert.equal((await api('/api/admin/resources')).status,200);
+});
+
 test('manual sync drafts, edited metadata, filtering, persistence, private session, replacement quarantine',async t => {
   const {mock,api,start,login,edit,admin,sync,state} = await setup(t);
   assert.equal((await api('/api/admin/resources')).status,401);
