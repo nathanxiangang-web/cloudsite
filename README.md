@@ -1,6 +1,6 @@
 # CloudSite 软件资源库
 
-[浏览软件库](https://cloud.netioi.com/) · [Apache-2.0](LICENSE)
+[浏览软件库](https://cloud.netioi.com/) · [容器镜像](https://github.com/users/nathanxiangang-web/packages/container/package/cloudsite) · [Apache-2.0](LICENSE)
 
 CloudSite 把 OpenList 上的软件目录整理成可搜索、可分享的资源库。访客可以按分类、版本或文件名查找软件，从详情页获取八位短链接。下载时，CloudSite 校验资源并返回 302，浏览器直接从 115 CDN 获取文件。应用服务器只处理目录和跳转请求。
 
@@ -15,6 +15,16 @@ CloudSite 把 OpenList 上的软件目录整理成可搜索、可分享的资源
 | 管理条目 | 可以编辑名称、分类、版本与说明。手动下架的条目不会因再次同步自动上架。 |
 
 默认开启自动上架。上线前请确认软件目录内的文件均可公开分发。需要逐项审核时，在首次同步前设置 `CLOUDSITE_AUTO_PUBLISH=false` 并重新创建容器。
+
+## 获取 Docker 镜像
+
+GitHub Container Registry 提供 `linux/amd64` 镜像。生产环境可指定版本，`latest` 指向最近一次发布的镜像。
+
+```sh
+docker pull ghcr.io/nathanxiangang-web/cloudsite:1.0.0
+```
+
+镜像只包含应用和前端静态文件。OpenList 凭据、后台密码和软件目录需要在部署时配置。维护者可以在 GitHub Actions 中手动运行 [Publish CloudSite image](https://github.com/nathanxiangang-web/cloudsite/actions/workflows/publish-image.yml)。工作流从 `main` 构建，在镜像内运行测试，通过后发布 `package.json` 中的版本号和 `latest` 两个标签。
 
 ## 部署到已有 Traefik
 
@@ -35,8 +45,11 @@ git clone https://github.com/nathanxiangang-web/cloudsite.git
 cd cloudsite/deploy
 sudo install -m 600 .env.example .env
 sudo python3 configure-traefik.py https://cloud.netioi.com proxy-network your-openlist-user
-sudo docker compose -f compose.traefik.yml up -d --build --wait
+echo 'CLOUDSITE_IMAGE=ghcr.io/nathanxiangang-web/cloudsite:1.0.0' | sudo tee -a .env >/dev/null
+sudo docker compose -f compose.traefik.yml up -d --pull always --no-build --wait
 ```
+
+如需从源码构建，跳过设置 `CLOUDSITE_IMAGE` 的步骤，改用 `sudo docker compose -f compose.traefik.yml up -d --build --wait`。已有部署请直接编辑 `.env`，避免重复添加同名配置。
 
 脚本在终端内提示输入 OpenList 密码，验证账号能读取软件目录，再生成独立的后台密码。首次安装才需要复制 `.env.example`。更换 OpenList 密码后，重新运行配置脚本，并执行 `sudo docker compose -f compose.traefik.yml up -d --force-recreate --wait`。
 
@@ -84,7 +97,7 @@ curl -fsS https://cloud.netioi.com/api/admin/session
 
 ```sh
 docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 \
-  -v "$PWD/test:/opt/software-hub/test:ro" cloudsite-software-hub:1.0.0 node --test
+  -v "$PWD/test:/opt/software-hub/test:ro" ghcr.io/nathanxiangang-web/cloudsite:1.0.0 node --test
 ```
 
 <details>
