@@ -1,0 +1,6 @@
+services:
+  software-hub:
+    network_mode: host
+    ports: !reset []
+    environment:
+      HOST: 127.0.0.1

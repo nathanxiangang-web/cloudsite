@@ -1,0 +1,46 @@
+map $http_origin $hub_origin {
+    default "";
+    "http://__LAN_IP__:3000" "http://127.0.0.1:8787";
+}
+
+server {
+    listen __LAN_IP__:3000;
+    server_name __LAN_IP__;
+    allow __LAN_CIDR__;
+    deny all;
+
+    location ~ "^/(?:admin/?|admin\.html|admin\.js|api/admin/(?:session|login|logout|sync|resources(?:/[a-f0-9]{32})?))$" {
+        limit_except GET HEAD POST PATCH { deny all; }
+        proxy_pass_request_headers off;
+        proxy_set_header Host 127.0.0.1:8787;
+        proxy_set_header Origin $hub_origin;
+        proxy_read_timeout 635s;
+        proxy_set_header Content-Type $http_content_type;
+        proxy_set_header Cookie $http_cookie;
+        proxy_redirect off;
+        proxy_pass http://127.0.0.1:8787$uri$is_args$args;
+    }
+
+    location ~ "^/(?:$|index\.html$|styles\.css$|common\.js$|catalog\.js$|share\.js$|mark\.svg$|illustration\.svg$|api/resources$|api/resources/[a-f0-9]{32}$|api/shares/[A-Za-z0-9_-]{8}$|(?:resource|share)/[a-f0-9]{32}/?$|s/[A-Za-z0-9_-]{8}/?$)" {
+        limit_except GET HEAD { deny all; }
+        proxy_pass_request_headers off;
+        proxy_set_header Host 127.0.0.1:8787;
+        proxy_set_header Accept $http_accept;
+        proxy_redirect off;
+        proxy_pass http://127.0.0.1:8787$uri$is_args$args;
+    }
+
+    location ~ "^/(?:d|s|official)/[a-f0-9]{32}$" {
+        limit_except GET HEAD { deny all; }
+        proxy_pass_request_headers off;
+        proxy_set_header Host 127.0.0.1:8787;
+        proxy_set_header Accept $http_accept;
+        proxy_set_header User-Agent $http_user_agent;
+        proxy_set_header X-CloudSite-Client-IP $remote_addr;
+        proxy_set_header X-CloudSite-Proxy-Secret __PROXY_SECRET__;
+        proxy_redirect off;
+        proxy_pass http://127.0.0.1:8787$uri$is_args$args;
+    }
+
+    location / { return 404; }
+}

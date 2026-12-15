@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+/state/
+deploy/state/
+deploy/private/
+deploy/lan-proxy.conf
+deploy/.env.lan-stage

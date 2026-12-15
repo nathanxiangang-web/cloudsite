@@ -1,0 +1,21 @@
+services:
+  software-hub:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    env_file:
+      - .env
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      STATE_DIR: /var/lib/software-hub
+    volumes:
+      - ./state:/var/lib/software-hub
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]

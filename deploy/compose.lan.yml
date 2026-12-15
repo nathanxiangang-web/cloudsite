@@ -1,0 +1,9 @@
+services:
+  lan-frontend:
+    image: nginx:stable-alpine
+    network_mode: host
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./lan-proxy.conf:/etc/nginx/conf.d/default.conf:ro

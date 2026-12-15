@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>资源分享 · CloudSite</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/common.js"></script>
+  <script defer src="/share.js"></script>
+</head>
+<body class="sharePage">
+<a class="skip" href="#main">跳到内容</a>
+<header class="shareHead">
+  <a class="brand" href="/"><img alt="" src="/mark.svg">CloudSite</a>
+  <a class="textBtn" href="/" data-icon="grid">浏览软件库</a>
+</header>
+<main id="main" tabindex="-1">
+  <div id="shareState" class="state" role="status">
+    <p>正在读取资源信息…</p>
+    <noscript>请启用 JavaScript 查看分享内容。</noscript>
+  </div>
+  <article class="shareSheet" id="shareSheet" hidden aria-labelledby="sharedTitle">
+    <header class="shareHero">
+      <div>
+        <p class="overline"><i></i> 资源分享</p>
+        <h1 id="sharedTitle" dir="auto"></h1>
+        <p id="sharedCategory"></p>
+      </div>
+      <svg class="shareArt" viewBox="0 0 260 184" fill="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="tray" x1="0" x2=".8" y1="0" y2="1">
+            <stop stop-color="#6fa8ff"/><stop offset="1" stop-color="#244dd8"/>
+          </linearGradient>
+          <linearGradient id="paper" x1="0" x2="1" y1="0" y2="1">
+            <stop stop-color="white"/><stop offset="1" stop-color="#dbe8ff"/>
+          </linearGradient>
+        </defs>
+        <g transform="translate(3 7)" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 105 135 44l107 56-119 63Z" fill="#cbdcff" fill-opacity=".5"/>
+          <path d="m34 89 98-53 95 49v15l-98 53-95-49Z" fill="url(#tray)" stroke="#3062db"/>
+          <path d="M34 89 132 36l95 49-98 53Z" fill="#7ea9ff" stroke="#3062db"/>
+          <path d="m55 88 77-41 74 38-77 41Z" fill="#2855ce"/>
+          <path d="M68 85V35l25-13 20 6 56-28 21 12v75l-61 33Z" fill="url(#tray)"/>
+          <path d="M92 87V35l73-31 15 9v70l-52 29Z" fill="#b9d1ff"/>
+          <path d="M106 92V41l57-30 16 9v62l-51 30Z" fill="url(#paper)" stroke="#5485e2"/>
+          <path d="m119 51 45-23m-45 36 27-14" stroke="#89adff" stroke-width="5"/>
+          <path d="M128 74 201 36l-8 56-65 35Z" fill="url(#tray)" stroke="#284dca"/>
+          <path d="m72 61 56 13v53L65 94Z" fill="#4777ef" stroke="#284dca"/>
+          <circle cx="190" cy="102" r="25" fill="#f90" stroke="#fff" stroke-width="4"/>
+          <path d="M179 102h22m-10-10 10 10-10 10" stroke="white" stroke-width="4"/>
+          <path d="M43 34v16m-8-8h16m164-22v10m-5-5h10" stroke="#4374ef" stroke-width="3"/>
+        </g>
+      </svg>
+    </header>
+    <div class="shareBody">
+      <section class="shareFacts" aria-labelledby="fileTitle">
+        <h2 id="fileTitle">文件信息</h2>
+        <dl id="sharedMeta"></dl>
+        <div id="shareDescription" hidden>
+          <h2>软件介绍</h2><p class="prose" dir="auto"></p>
+        </div>
+      </section>
+      <section class="shareGet" aria-label="下载与分享">
+        <h2>获取软件</h2>
+        <div id="shareDownloads"></div>
+        <div class="shareCopy">
+          <label for="shareLink">分享此页面</label>
+          <input id="shareLink" type="url" readonly spellcheck="false" dir="ltr">
+          <button class="secondary" id="copyShare" type="button" data-icon="copy">复制分享链接</button>
+          <p id="copyHint" class="muted" role="status">请发给能访问本站的人。</p>
+        </div>
+      </section>
+    </div>
+  </article>
+</main>
+<footer class="shareFoot">安装前，请确认软件来源并核对文件签名。</footer>
+</body>
+</html>

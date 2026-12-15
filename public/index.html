@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>软件资源库 · CloudSite</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/common.js"></script>
+  <script defer src="/catalog.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">跳到内容</a>
+<header class="siteHeader">
+  <div class="wrap bar">
+    <a class="brand" href="/"><img alt="" src="/mark.svg">CloudSite</a>
+    <nav aria-label="主导航"><a class="navCurrent" href="/">软件库</a><button type="button" id="help">下载说明</button></nav>
+    <a class="manageLink" href="/admin"><span data-icon="settings"></span>管理后台</a>
+  </div>
+</header>
+<main id="main" class="wrap" tabindex="-1">
+  <section id="catalog" hidden>
+    <div class="hero">
+      <div class="heroBody">
+        <span class="overline"><i></i> SOFTWARE LIBRARY</span>
+        <h1>软件资源库<span class="dot">.</span></h1>
+        <form id="searchForm" role="search">
+          <span data-icon="search"></span>
+          <input id="search" aria-label="搜索软件" placeholder="搜索软件名称、版本或文件名" type="search" autocomplete="off" maxlength="150">
+          <button class="primary" type="submit">搜索</button>
+        </form>
+      </div>
+      <img class="art" alt="" src="/illustration.svg">
+    </div>
+    <div id="filters" aria-label="筛选分类" role="group" class="filters"></div>
+    <div class="resultsHeader">
+      <h2 id="listTitle">全部软件</h2><span class="count" id="count" role="status"></span>
+      <label class="sort"><span data-icon="sort"></span><select id="sort" aria-label="排序">
+        <option value="modified">最近更新</option><option value="title">名称排序</option><option value="size">文件最大</option>
+      </select></label>
+    </div>
+    <section id="results" aria-label="软件资源"></section>
+    <div id="pages"></div>
+  </section>
+  <article id="detail" hidden></article>
+  <noscript>请启用 JavaScript 以浏览软件库。</noscript>
+</main>
+<footer class="wrap footer"><span>CloudSite</span><span>OpenList · 网盘直连</span></footer>
+<dialog id="guide" aria-labelledby="guideTitle">
+  <div class="dialogHead"><h2 id="guideTitle">下载说明</h2><button class="iconBtn" data-icon="close" data-close aria-label="关闭"></button></div>
+  <div class="guideBody">
+    <h3>如何下载？</h3><p>在详情页核对文件名、版本和大小。点击下载后，浏览器将跳转到网盘，文件不经本站中转。</p>
+    <h3>链接打不开怎么办？</h3><p>网盘直链可能过期或受访问限制。请回到软件详情页重新下载，仍然失败时请稍后再试。</p>
+    <h3>如何分享？</h3><p>点击「分享」复制本站的资源链接，请勿转发网盘临时地址。软件下架后，本站分享入口将停止提供新下载。</p>
+    <p class="notice">下载前请确认来源和授权，安装前建议查验文件签名或校验值。</p>
+  </div>
+</dialog>
+<dialog id="shareDialog" aria-labelledby="shareTitle">
+  <div class="dialogHead"><h2 id="shareTitle">分享资源</h2><button class="iconBtn" data-icon="close" data-close aria-label="关闭"></button></div>
+  <div class="guideBody"><p id="shareName"></p><input id="shareValue" readonly aria-label="本站分享链接">
+  <p id="clipboardNote" role="status">可长按或选中链接后复制。</p><button class="primary" id="copyAgain">复制链接</button></div>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

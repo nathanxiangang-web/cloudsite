@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>资源管理 · CloudSite</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/styles.css">
+  <script defer src="/common.js"></script>
+  <script defer src="/admin.js"></script>
+</head>
+<body class="admin">
+<header class="adminHeader"><div class="wrap bar">
+  <a class="brand" href="/"><img src="/mark.svg" alt="">CloudSite</a>
+  <span class="adminTag">管理后台</span>
+  <a class="toLibrary" href="/">软件库<span data-icon="arrow"></span></a>
+  <button id="logout" hidden>退出登录</button>
+</div></header>
+<main class="wrap">
+  <p id="sessionStatus" role="status">正在验证登录状态…</p>
+  <form id="login" class="paper" method="post" action="/api/admin/login" hidden>
+    <span class="lock" data-icon="lock"></span>
+    <h1>管理员登录</h1>
+    <p class="muted">使用本站独立管理密码，不是网盘密码。</p>
+    <label>管理密码<input type="password" name="password" autocomplete="current-password" required id="password"></label>
+    <p id="loginError" class="error" role="alert"></p>
+    <button class="primary" type="submit">登录后台</button>
+  </form>
+  <section id="dashboard" hidden>
+    <div class="adminTop"><div>
+      <h1>资源管理</h1>
+      <p class="muted">快速同步复用最近 10 分钟的空目录记录；刚把文件放进空目录时，请用全量复核。同步不会修改网盘文件。</p>
+    </div><div><button class="primary" id="sync" data-icon="refresh">快速同步</button> <button type="button" id="syncFull">全量复核</button></div></div>
+    <div id="syncReport" role="status" hidden></div>
+    <section class="paper adminPanel" aria-label="资源列表">
+      <div class="controls">
+        <div id="tabs" role="group" aria-label="上架状态">
+          <button data-status="all" aria-pressed="true">全部</button>
+          <button data-status="visible" aria-pressed="false">已上架</button>
+          <button data-status="hidden" aria-pressed="false">未上架</button>
+        </div>
+        <div class="adminSearch" data-icon="search"><input id="find" type="search" aria-label="搜索资源" placeholder="搜索名称、分类或文件名"></div>
+      </div>
+      <p class="notice" id="disabledNotice" hidden>部分软件暂无可用下载。已上架的软件仍可浏览和分享；有官方来源的条目可前往官网下载。</p>
+      <div id="rows" aria-live="polite"></div>
+      <div id="adminPages"></div>
+    </section>
+  </section>
+  <noscript>请启用 JavaScript 以使用管理后台。</noscript>
+</main>
+<dialog id="editor" aria-labelledby="editorTitle">
+  <form id="edit" method="dialog">
+    <div class="dialogHead"><h2 id="editorTitle">编辑软件</h2><button class="iconBtn" type="button" data-close data-icon="close" aria-label="关闭"></button></div>
+    <div class="formBody">
+      <div class="sourceFile"><span data-icon="file"></span><div><strong id="fileName"></strong><div class="muted" id="fileMeta"></div></div></div>
+      <label>软件名称<input name="title" maxlength="512" required></label>
+      <div class="formRow">
+        <label>分类<input name="category" list="categories" maxlength="60" required></label>
+        <datalist id="categories"></datalist>
+        <label>版本号<input name="version" maxlength="80" placeholder="可选"></label>
+      </div>
+      <label>软件介绍<textarea name="description" maxlength="8000" rows="5" placeholder="主要功能、适用平台、使用说明等"></textarea></label>
+      <label class="toggle"><input name="visible" type="checkbox">上架到软件库</label>
+      <p class="muted">上架后，访客可查看此资源。下架不会立即撤销已签发的网盘直链。</p>
+      <p class="error" id="editError" role="alert"></p>
+    </div>
+    <div class="formActions"><button class="secondary" type="button" data-close>取消</button><button class="primary" type="submit">保存更改</button></div>
+  </form>
+</dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

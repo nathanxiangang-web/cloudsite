@@ -1,0 +1,37 @@
+name: cloudsite
+services:
+  software-hub:
+    image: cloudsite-software-hub:1.0.0
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    init: true
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        format: raw
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8787
+      STATE_DIR: /var/lib/software-hub
+      CLOUDSITE_TRAEFIK: "true"
+      OPENLIST_LOGIN_FILE: /run/secrets/openlist-login.json
+    volumes:
+      - ./state:/var/lib/software-hub
+      - ./private/openlist-login.json:/run/secrets/openlist-login.json:ro
+    networks:
+      ingress:
+        aliases: [cloudsite-software-hub]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "node", "-e", "const u=new URL(process.env.PUBLIC_ORIGIN);require('http').get({host:'127.0.0.1',port:8787,path:'/api/admin/session',headers:{Host:u.host}},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 30s
+      timeout: 4s
+      start_period: 10s
+      retries: 3
+networks:
+  ingress:
+    external: true
+    name: ${CLOUDSITE_INGRESS_NETWORK:?Set the Docker network shared with Traefik}
