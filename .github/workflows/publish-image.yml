@@ -1,6 +1,12 @@
 name: Publish CloudSite image
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      archive_sha256:
+        description: "Optional SHA-256 of the prebuilt linux/amd64 image on this version's GitHub Release"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -18,7 +24,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Build the Linux amd64 image
+      - name: Read the release version
         shell: bash
         run: |
           set -euo pipefail
@@ -27,13 +33,40 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           echo "IMAGE=$image" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "MINOR=${version%.*}" >> "$GITHUB_ENV"
+
+      - name: Load the verified GitHub Release image
+        if: inputs.archive_sha256 != ''
+        env:
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          archive="cloudsite-$VERSION-linux-amd64.tar.gz"
+          curl -fsSL --proto '=https' --retry 3 -o "$RUNNER_TEMP/$archive" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/$archive"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$RUNNER_TEMP/$archive" | sha256sum --check -
+          docker load --input "$RUNNER_TEMP/$archive"
+          docker image inspect "$IMAGE:$VERSION" | jq -e \
+            --arg sha "$GITHUB_SHA" --arg version "$VERSION" --arg source "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            '.[0] | .Os=="linux" and .Architecture=="amd64" and
+             .Config.Labels["org.opencontainers.image.revision"]==$sha and
+             .Config.Labels["org.opencontainers.image.version"]==$version and
+             .Config.Labels["org.opencontainers.image.source"]==$source'
+
+      - name: Build the Linux amd64 image
+        if: inputs.archive_sha256 == ''
+        shell: bash
+        run: |
+          set -euo pipefail
           docker build --platform linux/amd64 --pull -f deploy/Dockerfile \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$version" \
+            --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.licenses=Apache-2.0" \
             --label "org.opencontainers.image.description=CloudSite 软件资源库，支持 OpenList 目录同步、短链接分享和 115 CDN 直连下载。" \
-            -t "$image:$version" -t "$image:latest" .
+            -t "$IMAGE:$VERSION" .
 
       - name: Test the built image without external services
         run: |
@@ -41,7 +74,7 @@ jobs:
             --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
             -v "$PWD/test:/opt/software-hub/test:ro" "$IMAGE:$VERSION" node --test
 
-      - name: Publish version and latest to GHCR
+      - name: Publish full version, minor version and latest to GHCR
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
@@ -51,6 +84,9 @@ jobs:
           trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$IMAGE:$VERSION"
-          docker push "$IMAGE:latest"
+          for tag in "$MINOR" latest; do
+            docker tag "$IMAGE:$VERSION" "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done
           docker pull "$IMAGE:$VERSION"
           docker image inspect "$IMAGE:$VERSION" --format '{{index .RepoDigests 0}}' >> "$GITHUB_STEP_SUMMARY"
