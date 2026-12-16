@@ -46,6 +46,29 @@ function fresh(value) {
     /^\d{13}$/.test(s) ? Number(s) : /^\d{4}-\d\d-\d\dT/.test(s) ? Date.parse(s) : NaN;
   check(ms > Date.now());
 }
+function nativeTarget(location) {
+  check(typeof location === 'string' && location.length <= 8192 &&
+    /^https:\/\/[a-z0-9.-]+(?::443)?\//.test(location) &&
+    !/[^\x21-\x7e]|[#\\]|%0[ad]/i.test(location));
+  const url = new URL(location);
+  check(url.hostname.endsWith('.115cdn.net') && !url.username && !url.password &&
+    !url.port && !url.hash);
+  return url;
+}
+
+// A freshly resolved 115 URL can already be included in fs/get. Only use the
+// time-bound, header-free form. Other driver responses still use native /d.
+function directNativeLink(meta) {
+  if (!meta.raw_url || meta.header || meta.headers || meta.request_headers) return null;
+  try {
+    const url = nativeTarget(meta.raw_url);
+    const expires = url.searchParams.getAll('t');
+    if (expires.length !== 1 || !/^\d{10}$/.test(expires[0]) ||
+        Number(expires[0])*1000 <= Date.now()+60_000) return null;
+    if (meta.raw_url.includes(meta.sign) || url.searchParams.has('sign')) return null;
+    return meta.raw_url;
+  } catch { return null; }
+}
 function validateLink(link, hosts) {
   // fs/get.header is page metadata. fs/link includes the driver's request headers.
   check(link && Object.hasOwn(link, 'header'));
@@ -182,12 +205,13 @@ export function openlist(env, origin, request = fetch) {
       console.warn('software-sync empty-directory cache could not be saved');
     }
   }
-  async function metadata(endpoint, data) {
+  async function metadata(endpoint, data, userAgent) {
     if (!token) await renew();
     const used = token;
     const send = async () => jsonMetadata(await request(base.href.replace(/\/$/, '') + '/api/fs/' + endpoint, {
       method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
-      headers:{Authorization:token, 'Content-Type':'application/json', Accept:'application/json'},
+      headers:{Authorization:token, 'Content-Type':'application/json', Accept:'application/json',
+        ...(userAgent ? {'User-Agent':userAgent} : {})},
       body:JSON.stringify(data)
     }));
     try { return await send(); } catch (error) {
@@ -197,7 +221,7 @@ export function openlist(env, origin, request = fetch) {
     }
   }
   return {
-    scope, available,
+    scope, available, useNative302,
     inScope: item => (recursive ? isRelativeFolder(item.folder) : folders.includes(item.folder)) &&
       segment(item.filename) && !item.filename.startsWith('.') &&
       item.id === hash([scope, item.folder, item.filename]).slice(0, 32),
@@ -302,32 +326,30 @@ export function openlist(env, origin, request = fetch) {
     async resolve(item, clientUserAgent) {
       check(available && this.inScope(item));
       const path = pathFor(item.folder) + '/' + item.filename;
-      const meta = await metadata('get', {path, password:'', refresh:false, page:1, per_page:0});
+      // 115 may bind a link to the actual browser. Use the same agent on both paths.
+      if (useNative302) check(typeof clientUserAgent === 'string' && /^[\x20-\x7e]{1,512}$/.test(clientUserAgent));
+      const meta = await metadata('get', {path, password:'', refresh:false, page:1, per_page:0},
+        useNative302 ? clientUserAgent : undefined);
       check(meta.is_dir === false && meta.name === item.filename && meta.size === item.size &&
         meta.modified === item.modified);
       if (useNative302) {
         // Use only the file-scoped signature issued by OpenList. Do not return it to the visitor.
         check(typeof meta.sign === 'string' && meta.sign.length > 0 && meta.sign.length <= 1024 &&
           /^[A-Za-z0-9._~+:=/-]+$/.test(meta.sign));
+        const direct = directNativeLink(meta);
+        if (direct) return direct;
         const full = [root, item.folder, item.filename].filter(Boolean).join('/');
         const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c =>
           '%' + c.charCodeAt(0).toString(16).toUpperCase());
         const native = new URL('/d' + full.split('/').map(encode).join('/'), base);
         native.searchParams.set('sign',meta.sign);
-        // OpenList/115 may bind the handoff to the actual client User-Agent.
-        // Relay this header unchanged; do not invent an agent or forward credentials.
-        check(typeof clientUserAgent === 'string' && /^[\x20-\x7e]{1,512}$/.test(clientUserAgent));
         const response = await request(native.href,{method:'GET',redirect:'manual',
           signal:AbortSignal.timeout(12000),headers:{Range:'bytes=0-0',Accept:'*/*','User-Agent':clientUserAgent}});
         const location = response.headers.get('Location');
         // A proxy body is never served or followed by CloudSite.
         if (response.body) await response.body.cancel();
-        check(response.status === 302 && typeof location === 'string' && location.length <= 8192 &&
-          /^https:\/\/[a-z0-9.-]+(?::443)?\//.test(location) &&
-          !/[^\x21-\x7e]|[#\\]|%0[ad]/i.test(location));
-        const target = new URL(location);
-        check(target.hostname.endsWith('.115cdn.net') && !target.username && !target.password &&
-          !target.port && !target.hash && target.href !== native.href);
+        check(response.status === 302);
+        nativeTarget(location);
         return location;
       }
       const link = await metadata('link', {path});
