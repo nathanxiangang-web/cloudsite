@@ -107,18 +107,45 @@ function catalog(directory, source, autoPublish = false) {
     }
   };
 }
-function staticFile(pathname, res, status = 200) {
+// The container's public directory is read-only. Fingerprint referenced assets
+// once per process so a new deployment does not reuse an old browser bundle.
+const files = new Map();
+function asset(name) {
+  if (files.has(name)) return files.get(name);
+  const type = types[extname(name)];
+  need(type, 404, '页面不存在');
+  const target = realpathSync(join(publicDir, name));
+  need(target.startsWith(publicDir + sep), 404, '页面不存在');
+  let data = readFileSync(target);
+  if (name.endsWith('.html')) {
+    data = Buffer.from(data.toString().replace(/(src|href)="\/([\w-]+\.(?:css|js|svg))"/g,
+      (_,attr,file) => attr+'="/'+file+'?v='+asset(file).version+'"'));
+  }
+  const result = {type,data,version:digest(data).toString('hex').slice(0,16)};
+  files.set(name,result);
+  return result;
+}
+function staticFile(pathname, res, {status=200, initial, version}={}) {
   let name;
   if (pathname === '/' || /^\/resource\/[a-f0-9]{32}\/?$/.test(pathname)) name = 'index.html';
   else if (pathname === '/admin' || pathname === '/admin/') name = 'admin.html';
   else if (/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+$/.test(pathname))
     name = pathname.slice(1);
-  const type = name && types[extname(name)];
-  need(type, 404, '页面不存在');
+  need(name, 404, '页面不存在');
   try {
-    const target = realpathSync(join(publicDir, name));
-    need(target.startsWith(publicDir + sep), 404, '页面不存在');
-    const data = readFileSync(target);
+    const file = asset(name);
+    let {type,data} = file;
+    if (!name.endsWith('.html')) {
+      res.setHeader('Cache-Control',version === file.version
+        ? 'public, max-age=31536000, immutable' : 'no-cache');
+    } else if (initial) {
+      // Inert JSON, never executable markup, even for user-edited descriptions.
+      const json = JSON.stringify(initial).replace(/</g,'\\u003c');
+      if (Buffer.byteLength(json) <= 256*1024) {
+        data = Buffer.from(data.toString().replace('</body>', () =>
+          '<script id="initial" type="application/json">'+json+'</script></body>'));
+      }
+    }
     res.writeHead(status, {'Content-Type':type, 'Content-Length':data.length});
     res.end(data);
   } catch { throw new HttpError(404, '页面不存在'); }
@@ -193,6 +220,42 @@ export function createHub(env = process.env, request = fetch) {
     const url=officialDownloadFor(item);
     return {...expose(item), shareCode:shareAliases.forId(item.id), officialDownload:limitDownloads && url ? '/official/'+item.id : url};
   };
+  let snapshot;
+  function publicRows() {
+    return snapshot ??= db.list().map(exposePublic);
+  }
+  const prepared = new Map(), budgets = new Map();
+  function invalidateCatalog() {
+    snapshot = undefined;
+    prepared.clear();
+  }
+  function prepareKey(item,peer,agent) {
+    return digest(JSON.stringify([item.id,peer,agent])).toString('hex');
+  }
+  function prepare(item,peer,agent) {
+    if (!source.useNative302 || !agent || agent.length > 512 || resolving >= 3) return;
+    const now = Date.now();
+    for (const [key,entry] of prepared) if (entry.until <= now) prepared.delete(key);
+    for (const [ip,quota] of budgets) if (quota.until <= now) budgets.delete(ip);
+    const key = prepareKey(item,peer,agent);
+    if (prepared.has(key) || prepared.size >= 128) return;
+    // Foreground downloads keep their own persistent quota and concurrency slots.
+    const budget = budgets.get(peer) || {count:0,until:now+60_000};
+    if (budget.count >= 6 || (!budgets.has(peer) && budgets.size >= 512)) return;
+    budget.count++;
+    budgets.set(peer,budget);
+    resolving++;
+    const entry = {item,until:now+30_000};
+    prepared.set(key,entry);
+    function discard() {
+      if (prepared.get(key) === entry) prepared.delete(key);
+    }
+    setTimeout(discard,30_000).unref();
+    entry.promise = source.resolve(item,agent).catch(() => {
+      discard();
+      return null;
+    }).finally(() => { resolving--; });
+  }
   const server = createServer(async (req,res) => {
     res.setHeader('Cache-Control','no-store');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -251,6 +314,7 @@ export function createHub(env = process.env, request = fetch) {
             });
             need(authenticated(), 401, '登录已失效');
             db.replace(items);
+            invalidateCatalog();
             return json(autoPublish ? {count:items.length, visible:db.list().length, autoPublish:true,
               ...(env.OPENLIST_RECURSIVE === 'true' ? {stats} : {})} : {count:items.length});
           } finally { syncing = false; }
@@ -260,16 +324,26 @@ export function createHub(env = process.env, request = fetch) {
         if (edit && req.method === 'PATCH') {
           const data = await payload(req);
           need(authenticated(), 401, '登录已失效');
-          return json(expose(db.patch(edit[1], data)));
+          const updated = db.patch(edit[1],data);
+          invalidateCatalog();
+          return json(expose(updated));
         }
       }
       if (path === '/api/resources' && read) {
         const q = (params.get('q') || '').trim().toLowerCase();
         const category = params.get('category') || '';
         need(q.length <= 256 && category.length <= 80);
-        const resources = db.list().filter(x => (!category || x.category === category) &&
+        const resources = publicRows().filter(x => (!category || x.category === category) &&
           (!q || [x.title,x.description,x.filename,x.version,x.category].some(v => v.toLowerCase().includes(q))));
-        return json({resources:resources.map(exposePublic)});
+        return json({resources});
+      }
+      const warm = path.match(/^\/api\/resources\/([a-f0-9]{32})\/prepare$/);
+      if (warm && post) {
+        const peer = await clientIp(req);
+        const item = db.find(warm[1]);
+        if (!proxySecret) prepare(item,peer,req.headers['user-agent']);
+        res.writeHead(204);
+        return res.end();
       }
       const detail = path.match(/^\/api\/resources\/([a-f0-9]{32})(\/share)?$/);
       if (detail && !detail[2] && read) return json(exposePublic(db.find(detail[1])));
@@ -288,16 +362,16 @@ export function createHub(env = process.env, request = fetch) {
       const shortShare = path.match(/^\/s\/([A-Za-z0-9_-]{8})\/?$/);
       const shared = path.match(/^\/share\/([a-f0-9]{32})\/?$/);
       if ((shortShare || shared) && read) {
-        let status = 200;
+        let status = 200, initial;
         try {
           const id = shortShare ? shareAliases.idFor(shortShare[1]) : shared[1];
           need(id,404,'资源不存在或已下架');
-          db.find(id);
+          initial = {resource:exposePublic(db.find(id))};
         } catch (err) {
           if (!(err instanceof HttpError) || err.status !== 404) throw err;
           status = 404;
         }
-        return staticFile('/share.html', res, status);
+        return staticFile('/share.html', res, {status,initial});
       }
       need(path !== '/share.html' && !path.startsWith('/share/'), 404, '页面不存在');
       const official = path.match(/^\/official\/([a-f0-9]{32})$/);
@@ -317,20 +391,39 @@ export function createHub(env = process.env, request = fetch) {
         const peer = await clientIp(req);
         const item = db.find(delivery[1]);
         need(source.available, 503, '下载通道尚未配置');
-        need(resolving < 10, 503, '下载通道繁忙，请稍后重试');
+        const agent = req.headers['user-agent'];
+        const key = prepareKey(item,peer,agent);
+        const entry = prepared.get(key);
+        const ready = entry?.item === item && entry.until > Date.now();
+        need(ready || resolving < 10, 503, '下载通道繁忙，请稍后重试');
         takeDownload(req,res,peer);
-        resolving++;
-        try {
-          const location = await source.resolve(item, req.headers['user-agent']).catch(() => {
-            throw new HttpError(502, '网盘暂未提供可用的直连地址，请稍后重试');
-          });
-          // Re-check after async work; a hide or source change wins over an in-flight resolve.
+        prepared.delete(key);
+        let location = ready && await entry.promise;
+        if (!location) {
           need(db.find(item.id) === item, 409, '资源已更新，请重试');
-          res.writeHead(302, {Location:location, 'Content-Length':0});
-          return res.end();
-        } finally { resolving--; }
+          need(resolving < 10, 503, '下载通道繁忙，请稍后重试');
+          resolving++;
+          try {
+            location = await source.resolve(item,agent).catch(() => {
+              throw new HttpError(502, '网盘暂未提供可用的直连地址，请稍后重试');
+            });
+          } finally { resolving--; }
+        }
+        // Re-check after async work; a hide or source change wins over an in-flight resolve.
+        need(db.find(item.id) === item, 409, '资源已更新，请重试');
+        res.writeHead(302, {Location:location, 'Content-Length':0});
+        return res.end();
       }
-      if (read && !/^\/(?:api|d|s|official)(?:\/|$)/.test(path)) return staticFile(path, res);
+      if (read && !/^\/(?:api|d|s|official)(?:\/|$)/.test(path)) {
+        let initial;
+        if (path === '/' || path === '/index.html') initial = {resources:publicRows()};
+        const resource = path.match(/^\/resource\/([a-f0-9]{32})\/?$/);
+        if (resource) {
+          const item = publicRows().find(r => r.id === resource[1]);
+          if (item) initial = {resource:item};
+        }
+        return staticFile(path,res,{initial,version:params.get('v')});
+      }
       throw new HttpError(404, '接口不存在');
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 500;
