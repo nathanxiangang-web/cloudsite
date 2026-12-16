@@ -22,10 +22,17 @@ CloudSite 把 OpenList 上的软件目录整理成可搜索、可分享的资源
 GitHub Container Registry 提供 `linux/amd64` 镜像。生产环境可指定版本，`latest` 指向最近一次发布的镜像。
 
 ```sh
-docker pull ghcr.io/nathanxiangang-web/cloudsite:1.0.0
+docker pull ghcr.io/nathanxiangang-web/cloudsite:1.1.0
 ```
 
-镜像只包含应用和前端静态文件。OpenList 凭据、后台密码和软件目录需要在部署时配置。维护者可以在 GitHub Actions 中手动运行 [Publish CloudSite image](https://github.com/nathanxiangang-web/cloudsite/actions/workflows/publish-image.yml)。工作流从 `main` 构建，在镜像内运行测试，通过后发布 `package.json` 中的版本号和 `latest` 两个标签。
+镜像只包含应用和前端静态文件。OpenList 凭据、后台密码和软件目录需要在部署时配置。维护者可以在 GitHub Actions 中手动运行 [Publish CloudSite image](https://github.com/nathanxiangang-web/cloudsite/actions/workflows/publish-image.yml)。默认从 `main` 构建。发布预构建镜像时，请先将 `cloudsite-<版本>-linux-amd64.tar.gz` 作为 `v<版本>` 的 Release 附件上传，再在工作流的 `archive_sha256` 输入构建机计算的 SHA-256。工作流会校验附件、架构、来源、版本和提交号。在镜像中运行测试通过后，发布完整版本、次版本和 `latest` 三个标签。
+
+也可以从 [v1.1.0 发布页](https://github.com/nathanxiangang-web/cloudsite/releases/tag/v1.1.0) 下载离线镜像和 `SHA256SUMS`。将两者放到同一目录，执行以下命令校验并导入。
+
+```sh
+sha256sum -c SHA256SUMS
+docker load -i cloudsite-1.1.0-linux-amd64.tar.gz
+```
 
 ## 部署到已有 Traefik
 
@@ -46,7 +53,7 @@ git clone https://github.com/nathanxiangang-web/cloudsite.git
 cd cloudsite/deploy
 sudo install -m 600 .env.example .env
 sudo python3 configure-traefik.py https://cloud.netioi.com proxy-network your-openlist-user
-echo 'CLOUDSITE_IMAGE=ghcr.io/nathanxiangang-web/cloudsite:1.0.0' | sudo tee -a .env >/dev/null
+echo 'CLOUDSITE_IMAGE=ghcr.io/nathanxiangang-web/cloudsite:1.1.0' | sudo tee -a .env >/dev/null
 sudo docker compose -f compose.traefik.yml up -d --pull always --no-build --wait
 ```
 
@@ -101,7 +108,7 @@ curl -fsS https://cloud.netioi.com/api/admin/session
 
 ```sh
 docker run --rm --network none --read-only --tmpfs /tmp:mode=1777 \
-  -v "$PWD/test:/opt/software-hub/test:ro" ghcr.io/nathanxiangang-web/cloudsite:1.0.0 node --test
+  -v "$PWD/test:/opt/software-hub/test:ro" ghcr.io/nathanxiangang-web/cloudsite:1.1.0 node --test
 ```
 
 <details>
