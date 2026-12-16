@@ -1,7 +1,7 @@
 name: cloudsite
 services:
   software-hub:
-    image: ${CLOUDSITE_IMAGE:-cloudsite-software-hub:1.0.0}
+    image: ${CLOUDSITE_IMAGE:-cloudsite-software-hub:1.0.1}
     build:
       context: ..
       dockerfile: deploy/Dockerfile
