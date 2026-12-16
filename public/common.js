@@ -1,5 +1,6 @@
 'use strict';
 const $ = selector => document.querySelector(selector);
+const initialData = JSON.parse($('#initial')?.textContent || '{}');
 function el(tag, cls, value) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -61,10 +62,11 @@ function stamp(value) {
   if (typeof value === 'number') return value < 1e11 ? value*1000 : value;
   return Date.parse(value) || 0;
 }
+const dateFormatter = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'});
 function dateLabel(value) {
   const time = stamp(value);
   if (!time) return '日期未知';
-  return new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(time);
+  return dateFormatter.format(time);
 }
 function label(r) { return r.title || r.filename || '未命名软件'; }
 function version(r) { return r.version ? (/^v/i.test(r.version) ? r.version : (/^\d/.test(r.version) ? 'v' : '') + r.version) : ''; }
@@ -186,16 +188,34 @@ function officialAction(r) {
 function downloadActions(r) {
   const group=el('div','downloadActions');
   const ready=r.available===true;
-  const download=action(ready?'网盘下载':'网盘下载暂不可用','primary','download',ready?'/d/'+encodeURIComponent(r.id):null);
+  const download=action(ready?'立即下载':'暂不可下载','primary','download',ready?'/d/'+encodeURIComponent(r.id):null);
   if (ready) {
-    download.target='_blank';
-    download.rel='noopener noreferrer';
+    // Warm only a visible detail, never the result cards or a background tab.
+    let clicked = false;
+    setTimeout(()=>{
+      if (clicked || document.hidden || !download.isConnected || download.closest('[hidden]')) return;
+      fetch('/api/resources/'+encodeURIComponent(r.id)+'/prepare',{
+        method:'POST', cache:'no-store', redirect:'error', credentials:'same-origin',
+        referrerPolicy:'same-origin'
+      }).catch(()=>{}); // Optional. The normal link always works independently.
+    },200);
+    download.onclick = e=>{
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (download.hasAttribute('aria-busy')) {e.preventDefault();return;}
+      clicked = true;
+      download.setAttribute('aria-busy','true');
+      download.lastChild.textContent='正在连接…';
+      setTimeout(()=>{
+        download.removeAttribute('aria-busy');
+        download.lastChild.textContent='立即下载';
+      },3200);
+    };
   } else download.disabled=true;
   const official=officialAction(r);
   if (ready || !official) group.append(download);
   if (official) group.append(official,el('p','muted','官网提供最新版，可能与网盘存档版本不同。'));
   if (!ready && official) group.append(el('p','muted','115 网盘直链暂不可用。'));
-  if (ready) group.append(el('p','muted','网盘直链在点击时获取，能否下载以网盘响应为准。'));
+  if (ready) group.append(el('p','muted','文件由 115 直连提供，请在浏览器的下载列表中查看进度。'));
   else if (!official) group.append(el('p','muted','暂时不能下载，仍可复制链接分享文件信息。'));
   return group;
 }

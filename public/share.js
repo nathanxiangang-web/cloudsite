@@ -6,7 +6,7 @@ async function loadShare() {
   state.replaceChildren(el('p',null,'正在读取资源信息…'));
   try {
     if (!id && !code) throw {status:404};
-    const r=await request(code ? '/api/shares/'+code : '/api/resources/'+id);
+    const r=initialData.resource || await request(code ? '/api/shares/'+code : '/api/resources/'+id);
     if (!r || r.visible!==true || (code ? r.shareCode!==code : r.id!==id)) throw {status:404};
     const title=label(r);
     document.title=title+' · 资源分享 · CloudSite';

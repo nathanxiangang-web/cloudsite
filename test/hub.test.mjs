@@ -29,7 +29,7 @@ async function setup(t, config={}) {
     assert.equal(options.method, 'POST');
     assert.equal(options.redirect, 'error');
     mock.calls.push(path);
-    assert.ok(path.startsWith(env.OPENLIST_URL + '/api/fs/'));
+    assert.ok(path.startsWith((config.OPENLIST_URL || env.OPENLIST_URL) + '/api/fs/'));
     const action = path.split('/').pop();
     assert.ok(['list','link','get'].includes(action));
     assert.equal(data.path, root + '/' + folder + (action === 'list' ? '' : '/' + file.name));
@@ -37,7 +37,10 @@ async function setup(t, config={}) {
     if (action === 'list') return Response.json({code:200,data:{
       content:mock.pages[data.page - 1], total:mock.pages.flat().length
     }});
-    if (action === 'get') return Response.json({code:200,data:mock.meta});
+    if (action === 'get') {
+      if (mock.onGet) await mock.onGet();
+      return Response.json({code:200,data:mock.meta});
+    }
     if (mock.pending) await mock.pending();
     return Response.json({code:200,data:mock.link});
   }
@@ -76,6 +79,42 @@ async function setup(t, config={}) {
   }
   return {mock,api,start,login,edit,admin,publish,sync,state:() => readFileSync(join(dir,'catalog.json'),'utf8')};
 }
+
+test('preparation is private, one-use, joins in-flight work and never bypasses the download quota',async t=>{
+  const {api,publish,mock,state,edit}=await setup(t,{OPENLIST_URL:'https://pan.netioi.com',
+    OPENLIST_NATIVE_302:'true',CLOUDSITE_DOWNLOAD_LIMIT:'true'});
+  const id=await publish();
+  const warm='/api/resources/'+id+'/prepare', download='/d/'+id;
+  const browser={'User-Agent':'Test Browser'};
+  const direct='https://test.115cdn.net/test?t='+(Math.floor(Date.now()/1000)+1200);
+  mock.meta={...file,raw_url:direct,sign:'private-signature'};
+  assert.equal((await api(warm,'POST',null,{...browser,Origin:'https://example.invalid'})).status,403);
+  let finish;
+  mock.onGet=()=>new Promise(resolve=>{finish=resolve;});
+  for (let i=0;i<2;i++) {
+    const res=await api(warm,'POST',null,browser);
+    assert.equal(res.status,204);
+    assert.equal(res.headers.location,undefined);
+    assert.equal(res.text,'');
+  }
+  assert.equal(mock.calls.length,2);
+  const pending=api(download,'GET',null,browser);
+  mock.onGet=null;
+  finish();
+  assert.equal((await pending).headers.location,direct);
+  assert.equal(mock.calls.length,2);
+  assert.equal((await api(warm,'POST',null,browser)).status,204);
+  assert.equal((await api(download,'GET',null,{'User-Agent':'Other Browser'})).status,302);
+  assert.equal(mock.calls.length,4);
+  assert.equal((await api(download,'GET',null,browser)).status,302);
+  assert.equal(mock.calls.length,4);
+  assert.equal((await api(warm,'POST',null,browser)).status,204);
+  assert.equal((await api(download,'GET',null,browser)).status,429);
+  assert(!state().includes(direct));
+  await edit(id,{visible:false});
+  assert.equal((await api(warm,'POST',null,browser)).status,404);
+  assert.equal((await api(download,'GET',null,browser)).status,404);
+});
 
 test('public pages omit admin navigation while direct login and session checks still work',async t=>{
   const {api,publish,login}=await setup(t);
@@ -281,7 +320,7 @@ test('share page needs a published ID, not a download provider; never issues a l
       assert.match(page.headers['content-type'],/^text\/html/);
       assert.equal(page.headers['cache-control'],'no-store');
       assert.equal(page.headers.location,undefined);
-      assert.match(page.text,/src="\/share\.js"/);
+      assert.match(page.text,/src="\/share\.js\?v=[a-f0-9]{16}"/);
       for (const hidden of [root,folder,cdn,url,env.OPENLIST_TOKEN]) assert(!page.text.includes(hidden));
       const head=await api(path,'HEAD');
       assert.equal(head.status,200);
@@ -300,6 +339,31 @@ test('share page needs a published ID, not a download provider; never issues a l
       assert(!hidden.text.includes(file.name));
     }
     assert.equal(mock.calls.length,before);
+  }
+});
+
+test('page embeds only visible data, escapes markup and versions public assets',async t=>{
+  const {api,publish,edit}=await setup(t);
+  const id=await publish();
+  const description='</script><p>untrusted</p> $&';
+  await edit(id,{description});
+  const row=(await api('/api/resources/'+id)).body;
+  for (const path of ['/','/resource/'+id,'/s/'+row.shareCode]) {
+    const page=await api(path);
+    assert.equal(page.headers['cache-control'],'no-store');
+    assert(!page.text.includes('<p>untrusted</p>'));
+    const data=JSON.parse(page.text.match(/<script id="initial" type="application\/json">([^<]*)<\/script>/)[1]);
+    assert.deepEqual(data,path==='/'?{resources:[row]}:{resource:row});
+    assert(!page.text.includes(folder));
+    const js=page.text.match(/src="(\/common\.js\?v=[a-f0-9]{16})"/)[1];
+    assert.match((await api(js)).headers['cache-control'],/immutable/);
+  }
+  assert.equal((await api('/common.js?v=old')).headers['cache-control'],'no-cache');
+  assert.equal((await api('/api/admin/session')).headers['cache-control'],'no-store');
+  await edit(id,{visible:false});
+  assert.equal((await api('/api/resources')).body.resources.length,0);
+  for (const path of ['/','/resource/'+id,'/s/'+row.shareCode]) {
+    assert(!(await api(path)).text.includes('untrusted'));
   }
 });
 
