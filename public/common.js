@@ -8,6 +8,12 @@ function el(tag, cls, value) {
   return n;
 }
 const strokes = {
+  settings:'M3 7h4m4 0h10M3 17h10m4 0h4M7 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0m6 10a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  help:'M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01',
+  game:'M8 6h8c3 0 4 2 5 7l1 5c-.2 2-2.2 3-4 1l-3-3H9l-3 3c-2 2-4 1-4-1l1-5c1-5 2-7 5-7zM6 11h4M8 9v4M15 12h.2M18 10h.2',
+  ruler:'M3 15 15 3l6 6L9 21zM7 11l2 2m1-5 3 3m0-6 2 2',
+  list:'M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13',
   search:'M17 17l4 4 M19 11a8 8 0 1 0-16 0 8 8 0 1 0 16 0',
   download:'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
   share:'M9 8h8v8M17 8 7 18 M14 3h7v7M5 5H3v16h16v-3',
@@ -215,7 +221,7 @@ function downloadActions(r) {
   if (ready || !official) group.append(download);
   if (official) group.append(official,el('p','muted','官网提供最新版，可能与网盘存档版本不同。'));
   if (!ready && official) group.append(el('p','muted','115 网盘直链暂不可用。'));
-  if (ready) group.append(el('p','muted','文件由 115 直连提供，请在浏览器的下载列表中查看进度。'));
+  if (ready) group.append(el('p','muted','由网盘提供文件，可在浏览器下载列表中查看进度。'));
   else if (!official) group.append(el('p','muted','暂时不能下载，仍可复制链接分享文件信息。'));
   return group;
 }

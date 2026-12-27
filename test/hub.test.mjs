@@ -132,6 +132,28 @@ test('public pages omit admin navigation while direct login and session checks s
   assert.equal((await api('/api/admin/resources')).status,200);
 });
 
+test('setup status is private and distinguishes an empty sync from no successful sync across restarts', async t => {
+  const {mock,api,start,login,sync}=await setup(t,{CLOUDSITE_AUTO_PUBLISH:'true'});
+  const status=async ()=>(await api('/api/admin/resources')).body.setup;
+  assert.equal((await api('/api/admin/resources')).status,401);
+  assert.deepEqual((await api('/api/resources')).body,{resources:[]});
+  await login();
+  const {mappingId,...initial}=await status();
+  assert.ok(mappingId);
+  assert.deepEqual(initial,{configured:true, synced:false,syncing:false,autoPublish:true,recursive:false,
+    connection:{url:env.OPENLIST_URL,username:'',root,accountBase:''}});
+  mock.failure=true;
+  assert.equal((await sync()).status,502);
+  assert.equal((await status()).synced,false);
+  mock.failure=false;
+  mock.pages=[[]];
+  assert.equal((await api('/api/admin/sync?mode=full','POST')).body.count,0);
+  assert.equal((await status()).synced,true);
+  await start();
+  await login();
+  assert.equal((await status()).synced,true);
+});
+
 test('manual sync drafts, edited metadata, filtering, persistence, private session, replacement quarantine',async t => {
   const {mock,api,start,login,edit,admin,sync,state} = await setup(t);
   assert.equal((await api('/api/admin/resources')).status,401);
@@ -150,6 +172,8 @@ test('manual sync drafts, edited metadata, filtering, persistence, private sessi
   assert.equal(record.version,'2.4');
   assert(!('folder' in record));
   assert.equal((await api('/api/resources')).body.resources.length,0);
+  const search=async query=>(await api('/api/resources?q='+encodeURIComponent(query))).body.resources;
+  assert.deepEqual(await search('editor mini'),[]);
   for (const path of ['/d/'+id,'/s/'+id,'/api/resources/'+id])
     assert.equal((await api(path)).status,404);
   assert.equal((await api('/api/resources/'+id+'/share','POST')).status,404);
@@ -158,6 +182,12 @@ test('manual sync drafts, edited metadata, filtering, persistence, private sessi
   assert.equal((await edit(id,{visible:'true'})).status,400);
   assert.equal((await edit(id,{visible:true,title:'Turbo',description:'文档编辑器',version:'2.4.1'})).status,200);
   assert.equal((await api('/api/resources?q=TuRbO&category='+encodeURIComponent('开发工具'))).body.resources.length,1);
+  for (const q of ['开发 ＴＵＲＢＯ 2.4.1','editor mini','MiniEditor','文档 2.4.1']) {
+    assert.deepEqual((await search(q)).map(x=>x.id),[id],q);
+  }
+  assert.deepEqual(await search('turbo 4.2'),[]);
+  assert.equal((await api('/api/resources?q=turbo&category=Other')).body.resources.length,0);
+  assert.equal((await api('/api/resources?q='+'a'.repeat(257))).status,400);
   assert.equal((await api('/api/resources?category=Other')).body.resources.length,0);
   await sync();
   await start();

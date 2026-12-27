@@ -18,7 +18,7 @@ services:
       OPENLIST_LOGIN_FILE: /run/secrets/openlist-login.json
     volumes:
       - ./state:/var/lib/software-hub
-      - ./private/openlist-login.json:/run/secrets/openlist-login.json:ro
+      - ./private:/run/secrets:ro
     networks:
       ingress:
         aliases: [cloudsite-software-hub]

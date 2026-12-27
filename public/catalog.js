@@ -1,4 +1,5 @@
-'use strict';
+import {searchResources} from './search.js';
+
 const params = new URLSearchParams(location.search);
 const resourceId = () => location.pathname.match(/^\/resource\/([a-f0-9]{32})\/?$/)?.[1];
 const libraryTitle = document.title;
@@ -11,102 +12,155 @@ let page = Math.max(1, parseInt(params.get('page'),10) || 1);
 let records, loadedAt = 0, loading = false, typing;
 const stale = () => Date.now()-loadedAt > 60_000;
 const pageSize = 24;
+const search=$('#search'), order=$('#sort'), picker=$('#category');
+let preference=['size','title','modified'].includes(params.get('sort')) ? params.get('sort') : '';
+const categoryIcons=new Map([['办公与文档','file'],['CAD与工程','ruler'],['多媒体','music'],['开发工具','code'],
+  ['图像与设计','palette'],['网络与通信','globe'],['系统与装机','screen'],['游戏与娱乐','game']]);
+const filters=new Map();
 
 $('#help').onclick = ()=>$('#guide').showModal();
-$('#search').value = query;
-if (['size','title'].includes(params.get('sort'))) $('#sort').value = params.get('sort');
+search.value=query;
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $('#shortcut').textContent='⌘ K';
+function searchControls() {
+  $('#clear').hidden=!search.value;
+  $('#shortcut').hidden=!!search.value;
+}
+searchControls();
 function updateUrl() {
   const values = new URLSearchParams();
   if (query) values.set('q',query);
   if (category) values.set('category',category);
-  if ($('#sort').value !== 'modified') values.set('sort',$('#sort').value);
+  if (preference) values.set('sort',preference);
   if (page > 1) values.set('page',page);
   history.replaceState(history.state,'',values.size ? '/?'+values : '/');
 }
+function selectCategory(key) {
+  category=key;
+  submitQuery();
+}
 function renderFilters(data) {
-  const categories = [...new Set(data.map(r=>r.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh'));
+  const categories = [...new Set(data.map(r=>r.category).filter(Boolean))].sort(byTitle.compare);
   if (category && !categories.includes(category)) categories.push(category);
   $('#filters').replaceChildren();
+  picker.replaceChildren();
+  filters.clear();
   for (const key of ['',...categories]) {
-    const button = action(key || '全部','chip',key ? null : 'grid');
-    button.setAttribute('aria-pressed',String(category === key));
-    button.onclick = ()=>{
-      category=key;
-      [...$('#filters').children].forEach(n=>n.setAttribute('aria-pressed', String(button===n)));
-      runSearch();
-    };
+    const name=key || '全部软件';
+    const button=action('','chip',key ? categoryIcons.get(key) || 'folder' : 'grid');
+    const count=el('span','quantity');
+    button.append(el('span','filterName',name),count);
+    button.onclick=()=>selectCategory(key);
     $('#filters').append(button);
+    const option=new Option(name,key);
+    picker.append(option);
+    filters.set(key,{button,count,option,name});
   }
 }
+picker.onchange=()=>selectCategory(picker.value);
 function submitQuery(e) {
   e?.preventDefault();
   clearTimeout(typing);
-  query=$('#search').value.trim();
+  query=search.value.trim();
+  searchControls();
   page=1;
   if (records) renderList();
   if (stale()) load();
 }
-function runSearch() { submitQuery(); }
-$('#searchForm').onsubmit = submitQuery;
-$('#search').oninput = (evt)=>{
+$('#searchForm').onsubmit=submitQuery;
+search.oninput=e=>{
   clearTimeout(typing);
-  if (!evt.isComposing) typing=setTimeout(runSearch,100);
+  searchControls();
+  if (!e.isComposing) typing=setTimeout(submitQuery,100);
 };
-$('#sort').onchange = ()=>{page=1; renderList();};
+search.oncompositionend=()=>{clearTimeout(typing);typing=setTimeout(submitQuery,100);};
+function clearQuery() {
+  search.value='';
+  submitQuery();
+  search.focus();
+}
+$('#clear').onclick=clearQuery;
+document.addEventListener('keydown',e=>{
+  if (resourceId() || e.isComposing || $('dialog[open]')) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase()==='k') {
+    e.preventDefault(); search.focus(); search.select();
+  } else if (e.key==='Escape' && e.target===search && search.value) {
+    e.preventDefault(); clearQuery();
+  }
+});
+order.onchange=()=>{preference=order.value==='relevance'?'':order.value; submitQuery();};
+
 function card(r) {
+  const row=el('li','resultRow');
   const a = el('a','card');
   a.href = '/resource/'+encodeURIComponent(r.id);
   a.onclick=e=>{
     if (!plainClick(e)) return;
     e.preventDefault();
     clearTimeout(typing);
-    $('#search').value=query;
+    search.value=query;
+    searchControls();
     history.replaceState({scroll:window.scrollY,focus:r.id},'');
     history.pushState({fromCatalog:true},'',a.pathname);
     showPage();
   };
-  const title = el('div','cardTitle'), copy = el('div','cardCopy');
-  const heading = el('h3',null,label(r));
+  const copy=el('div','cardCopy');
+  const heading=el('h3',null,label(r));
   heading.title=label(r);
-  const tags = el('div','tags');
-  for (const t of [r.category,version(r)].filter(Boolean)) tags.append(el('span',null,t));
-  copy.append(heading,tags);
-  title.append(logo(r),copy);
-  const blurb = el('p','summary', r.description || r.filename || '打开详情查看文件信息');
-  const meta = el('div','cardFoot');
-  if (ext(r)) meta.append(el('span','ext',ext(r)));
-  meta.append(el('span',null,formattedSize(r.size)),el('span','cardDate',dateLabel(r.modified)),icon('arrow'));
-  a.append(title,blurb,meta);
-  return a;
+  const subtitle=[r.category, r.version && !label(r).includes(r.version) ? version(r) : '', r.description].filter(Boolean);
+  copy.append(heading,el('p','subtitle',subtitle.join(' · ') || r.filename));
+  const info=el('div','fileMeta');
+  info.append(el('span',null,formattedSize(r.size)),el('span',null,dateLabel(r.modified)));
+  a.append(logo(r),copy,el('span','ext',ext(r) || '文件'),info,el('span','viewDetail','查看'));
+  const share=action('','iconBtn','copy');
+  share.title='复制分享链接';
+  share.setAttribute('aria-label','复制 '+label(r)+' 的分享链接');
+  share.onclick=()=>{$('#shareName').textContent=label(r);copyLink(shareUrl(r));};
+  row.append(a,share);
+  return row;
 }
 function renderList() {
-  const q = query.toLowerCase();
-  const rows = records.filter(r=>(!category || r.category===category) &&
-    (!q || [r.title,r.description,r.filename,r.version,r.category].some(v=>v.toLowerCase().includes(q))));
-  const sort = $('#sort').value;
-  rows.sort((a,b)=>(sort==='modified' ? stamp(b.modified)-stamp(a.modified) : sort==='size' ? b.size-a.size : 0) || byTitle.compare(label(a),label(b)));
+  order.options[0].hidden=!query;
+  order.value=preference || (query?'relevance':'modified');
+  const matches=searchResources(records,query);
+  const counts=new Map();
+  for (const r of matches) counts.set(r.category,(counts.get(r.category)||0)+1);
+  for (const [key,{button,count,option,name}] of filters) {
+    const amount=key ? counts.get(key)||0 : matches.length;
+    button.setAttribute('aria-pressed',String(category===key));
+    count.textContent=amount;
+    option.textContent=name+' ('+amount+')';
+  }
+  picker.value=category;
+  const rows=category ? matches.filter(r=>r.category===category) : matches;
+  const sort=order.value;
+  if (sort!=='relevance') rows.sort((a,b)=>(sort==='modified' ? stamp(b.modified)-stamp(a.modified) :
+    sort==='size' ? b.size-a.size : 0) || byTitle.compare(label(a),label(b)));
   const total = Math.ceil(rows.length/pageSize);
   page = Math.min(page,total || 1);
   updateUrl();
-  $('#listTitle').textContent = query ? '搜索结果' : category || '全部软件';
-  $('#count').textContent = rows.length+' 款';
+  $('#listTitle').textContent=category || (query?'搜索结果':'全部软件');
+  $('#count').textContent=rows.length+' 项';
   if (rows.length) {
-    const grid = el('div','cards');
-    for (const item of rows.slice((page-1)*pageSize,page*pageSize)) grid.append(card(item));
-    $('#results').replaceChildren(grid);
+    const list=el('ul','cards');
+    for (const item of rows.slice((page-1)*pageSize,page*pageSize)) list.append(card(item));
+    $('#results').replaceChildren(list);
+  } else if (category && matches.length) {
+    const reset=action('查看全部 '+matches.length+' 项','secondary');
+    reset.onclick=()=>selectCategory('');
+    $('#results').replaceChildren(panel('当前分类没有匹配项','其他分类中有符合条件的软件。',reset));
   } else if (query || category) {
-    const reset = action('清空筛选','secondary');
-    reset.onclick=()=>{category='';$('#search').value='';runSearch();};
-    $('#results').replaceChildren(panel('没有匹配的软件','试试其他关键词，或移除分类限制。',reset));
-  } else $('#results').replaceChildren(panel('软件库暂未上架资源','管理员同步并上架后，软件将出现在这里。'));
-  pages($('#pages'),page,total,n=>{page=n; renderList(); $('#listTitle').scrollIntoView({block:'start'});});
+    const reset=action('清空筛选','secondary');
+    reset.onclick=()=>{category=''; clearQuery();};
+    $('#results').replaceChildren(panel('没有匹配的软件','试试更短的名称，或用空格分开名称和版本。',reset));
+  } else $('#results').replaceChildren(panel('软件库暂未上架资源','软件上架后会显示在这里。'));
+  pages($('#pages'),page,total,n=>{page=n; renderList(); $('#resultBar').scrollIntoView({block:'start'});});
 }
 function setRecords(data) {
-  loadedAt = Date.now();
-  records = data.filter(r=>r.visible===true);
+  loadedAt=Date.now();
+  records=data.filter(r=>r.visible===true);
   renderFilters(records);
   renderList();
-  $('#sort').disabled=false;
+  order.disabled=false;
 }
 async function load() {
   if (loading) return;

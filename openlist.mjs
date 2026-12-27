@@ -2,7 +2,7 @@
 // https://openlistteam.github.io/docs/guide/api/fs.html
 // https://fox.oplist.org/538914370e0
 import {createHash} from 'node:crypto';
-import {isIP} from 'node:net';
+import {BlockList, isIP} from 'node:net';
 import {readFileSync, writeFileSync, renameSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 
@@ -28,6 +28,74 @@ function segment(name) {
     name === name.trim() && name !== '.' && name !== '..' &&
     !/[\x00-\x1f\x7f\\/]|%[a-f0-9]{2}/i.test(name);
 }
+
+// An administrator may use a private HTTPS host, but never a loopback or link-local literal.
+const blocked = new BlockList();
+for (const [ip,bits] of [['0.0.0.0',8],['127.0.0.0',8],['169.254.0.0',16],['224.0.0.0',3]])
+  blocked.addSubnet(ip,bits);
+blocked.addSubnet('::',127,'ipv6');
+blocked.addSubnet('fe80::',10,'ipv6');
+blocked.addSubnet('ff00::',8,'ipv6');
+
+function requireSetting(condition) {
+  if (!condition) throw new Error('settings');
+}
+function serverOrigin(value) {
+  requireSetting(typeof value === 'string' && value.length <= 512 && !/[\x00-\x1f\x7f]/.test(value));
+  const raw = value.trim();
+  const match = /^https:\/\/([a-z0-9.-]+|\[[0-9a-f:.]+\])(?::[1-9]\d{0,4})?\/?$/i.exec(raw);
+  requireSetting(match && URL.canParse(raw));
+  const url = new URL(raw);
+  const host = url.hostname;
+  const ip = host.startsWith('[') ? host.slice(1,-1) : host;
+  const family = isIP(ip);
+  if (family) {
+    requireSetting((family === 6 || ip === match[1]) && !blocked.check(ip,family === 6 ? 'ipv6' : 'ipv4'));
+  } else {
+    requireSetting(host.length <= 253 && !/(^|\.)localhost$/.test(host) &&
+      host.split('.').every(s => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s)));
+  }
+  return url.origin;
+}
+function directory(value) {
+  requireSetting(typeof value === 'string' && value.isWellFormed() && value.startsWith('/') && value.length <= 4096);
+  if (value === '/') return value;
+  const path = value.replace(/\/$/, '');
+  const parts = path.slice(1).split('/');
+  requireSetting(parts.length <= 64 && parts.every(s => segment(s) && !s.startsWith('.')));
+  return path;
+}
+function physicalRoot({root,accountBase}) {
+  return root === '/' ? accountBase || '/' : accountBase + root;
+}
+function settingsFields(input) {
+  requireSetting(input && typeof input === 'object' && !Array.isArray(input));
+  const url = serverOrigin(input.url);
+  requireSetting(typeof input.username === 'string' && input.username.length <= 256 &&
+    input.username.trim() && input.username.isWellFormed() && !/[\x00-\x1f\x7f]/.test(input.username));
+  const root = directory(input.root);
+  const accountBase = input.accountBase === undefined || input.accountBase === '' || input.accountBase === '/'
+    ? '' : directory(input.accountBase);
+  requireSetting(physicalRoot({root,accountBase}).length <= 4096);
+  return {url, username:input.username.trim(), root, accountBase};
+}
+const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+
+// Only a trusted migration may retain the old catalogue scope. Never copy flags from a form.
+export function normalizeSettings(input, previous = null) {
+  const fields = settingsFields(input);
+  requireSetting(!Object.hasOwn(input,'legacyScope'));
+  const {password = ''} = input;
+  requireSetting(typeof password === 'string' && password.length <= 1024 && password.isWellFormed());
+  if (!password) {
+    if (previous?.url !== fields.url || previous.username !== fields.username || !isDigest(previous.password))
+      throw new Error('password');
+    return {...fields, password:previous.password};
+  }
+  const digest = createHash('sha256').update(password + '-https://github.com/alist-org/alist').digest('hex');
+  return {...fields, password:digest};
+}
+
 function directHosts(raw, forbidden) {
   if (!raw) return new Set();
   const hosts = raw.split(',').map(x => x.trim());
@@ -134,23 +202,38 @@ async function jsonMetadata(response) {
   return result.data;
 }
 
-export function openlist(env, origin, request = fetch) {
-  const base = new URL(env.OPENLIST_URL);
+function pageContent({total,content}) {
+  check(Number.isSafeInteger(total) && total >= 0 && total <= 20000);
+  if (total === 0 && content == null) return [];
+  check(Array.isArray(content) && content.length <= total && (content.length || !total));
+  return content;
+}
+function childPath(parent, name) {
+  return name ? (parent === '/' ? '' : parent) + '/' + name : parent;
+}
+export function openlist(env, origin, request = fetch, settings = null) {
+  if (settings !== null) {
+    const fields = settingsFields(settings);
+    requireSetting(isDigest(settings.password) && fields.url !== new URL(origin).origin);
+    settings = {...fields, password:settings.password, legacyScope:settings.legacyScope === true};
+  }
+  const base = new URL(settings?.url ?? env.OPENLIST_URL);
   check(base.protocol === 'https:' && !base.username && !base.password && !base.search && !base.hash);
-  let token = env.OPENLIST_TOKEN;
+  let token = settings ? null : env.OPENLIST_TOKEN;
   const validToken = value => typeof value === 'string' && value.trim() && !/[\x00-\x1f\x7f]/.test(value);
-  const loginFile = env.OPENLIST_LOGIN_FILE;
+  const loginFile = settings ? null : env.OPENLIST_LOGIN_FILE;
   if (loginFile) check(base.href === 'https://pan.netioi.com/');
-  check(validToken(token) || (loginFile && !token));
+  const canLogin = Boolean(settings || loginFile);
+  check(validToken(token) || (canLogin && !token));
   let loginInFlight, nextLogin = 0;
   async function renew() {
     if (loginInFlight) return loginInFlight;
-    check(loginFile && Date.now() >= nextLogin);
+    check(canLogin && Date.now() >= nextLogin);
     // A wrong or revoked credential must not cause a burst of login attempts.
     nextLogin = Date.now() + 600_000;
     loginInFlight = (async () => {
-      const {username,password} = JSON.parse(readFileSync(loginFile,'utf8'));
-      check(typeof username === 'string' && username && /^[a-f0-9]{64}$/.test(password));
+      const {username,password} = settings ?? JSON.parse(readFileSync(loginFile,'utf8'));
+      check(typeof username === 'string' && username && isDigest(password));
       const response = await request(base.origin + '/api/auth/login/hash', {
         method:'POST', redirect:'error', signal:AbortSignal.timeout(12000),
         headers:{'Content-Type':'application/json',Accept:'application/json'},
@@ -162,24 +245,26 @@ export function openlist(env, origin, request = fetch) {
     })();
     try { await loginInFlight; } finally { loginInFlight = null; }
   }
-  const root = env.OPENLIST_ROOT;
-  check(root === softwareRoot);
-  const folders = JSON.parse(env.OPENLIST_FOLDERS || '[""]');
+  const root = settings ? physicalRoot(settings) : env.OPENLIST_ROOT;
+  if (!settings) check(root === softwareRoot);
+  const folders = settings ? [''] : JSON.parse(env.OPENLIST_FOLDERS || '[""]');
   check(Array.isArray(folders) && folders.length && folders.length <= 100 &&
     folders.every(f => f === '' || (typeof f === 'string' && sections.has(f.split('/')[0]) && f.split('/').every(segment))) &&
     new Set(folders).size === folders.length);
-  const recursive = env.OPENLIST_RECURSIVE === 'true';
+  const recursive = Boolean(settings) || env.OPENLIST_RECURSIVE === 'true';
   const isRelativeFolder = f => f === '' || (typeof f === 'string' && f.length <= 4096 &&
     f.split('/').length <= 64 && f.split('/').every(s => segment(s) && !s.startsWith('.')));
-  const hosts = directHosts(env.DIRECT_HOSTS, [base.hostname, new URL(origin).hostname]);
-  const useNative302 = env.OPENLIST_NATIVE_302 === 'true';
-  const available = useNative302 || hosts.size > 0;
+  const hosts = settings ? new Set() : directHosts(env.DIRECT_HOSTS, [base.hostname, new URL(origin).hostname]);
+  const useNative302 = env.OPENLIST_NATIVE_302 === 'true' && (!settings ||
+    (base.origin === 'https://pan.netioi.com' && /^\/115网盘(?:\/|$)/.test(root)));
+  const available = Boolean(settings) || useNative302 || hosts.size > 0;
   if (useNative302) check(base.pathname === '/' && base.hostname === 'pan.netioi.com');
-  const scope = hash([base.href, root]);
-  const accountBase = env.OPENLIST_ACCOUNT_BASE || '';
-  check(accountBase === '' || accountBase === '/115网盘/CloudSite');
-  const apiRoot = accountBase ? root.slice(accountBase.length) : root;
-  const pathFor = dir => dir ? apiRoot + '/' + dir : apiRoot;
+  const scope = settings && !settings.legacyScope
+    ? hash([base.href,root,settings.username,settings.accountBase]) : hash([base.href,root]);
+  const accountBase = settings?.accountBase ?? (env.OPENLIST_ACCOUNT_BASE || '');
+  if (!settings) check(accountBase === '' || accountBase === '/115网盘/CloudSite');
+  const apiRoot = settings?.root ?? root.slice(accountBase.length);
+  const pathFor = dir => childPath(apiRoot, dir);
   const cacheSeconds = Number(env.OPENLIST_EMPTY_CACHE_SECONDS || 0);
   check(Number.isInteger(cacheSeconds) && cacheSeconds >= 0 && cacheSeconds <= 1800);
   const cacheFile = recursive && cacheSeconds && env.STATE_DIR ? join(env.STATE_DIR,'openlist-empty-dirs.json') : null;
@@ -215,17 +300,38 @@ export function openlist(env, origin, request = fetch) {
       body:JSON.stringify(data)
     }));
     try { return await send(); } catch (error) {
-      if (!(error instanceof SessionExpired) || !loginFile) throw error;
+      if (!(error instanceof SessionExpired) || !canLogin) throw error;
       if (used === token) await renew();
       return send();
     }
   }
   return {
-    scope, available, useNative302,
+    scope, available, useNative302, recursive,
+    async probe(detectBase=false) {
+      try {
+        if (!token) await renew();
+      } catch { throw new Error('login'); }
+      let accountBase;
+      if (detectBase) {
+        try {
+          const me=await jsonMetadata(await request(base.origin+'/api/me',{
+            method:'GET',redirect:'error',signal:AbortSignal.timeout(12000),
+            headers:{Authorization:token,Accept:'application/json'}
+          }));
+          accountBase=directory(me.base_path || '/');
+          if (accountBase==='/') accountBase='';
+        } catch { throw new Error('base'); }
+      }
+      try {
+        const page = await metadata('list', {path:apiRoot, password:'', refresh:false, page:1, per_page:200});
+        check(pageContent(page).every(item => item && segment(item.name) && typeof item.is_dir === 'boolean'));
+        return {total:page.total,...(detectBase ? {accountBase} : {})};
+      } catch { throw new Error('directory'); }
+    },
     inScope: item => (recursive ? isRelativeFolder(item.folder) : folders.includes(item.folder)) &&
       segment(item.filename) && !item.filename.startsWith('.') &&
       item.id === hash([scope, item.folder, item.filename]).slice(0, 32),
-    async list({full = false, stats} = {}) {
+    async list({full = false, stats, onProgress} = {}) {
       const files = [];
       const queue = recursive ? [''] : [...folders];
       let budget = recursive ? 800 : 200;
@@ -264,9 +370,8 @@ export function openlist(env, origin, request = fetch) {
             maxMs = Math.max(maxMs,took);
           }
           if (total === undefined) total = data.total;
-          check(Number.isSafeInteger(total) && total >= 0 && total <= 20000 && total === data.total);
-          const content = data.content ?? (total === 0 ? [] : null);
-          check(Array.isArray(content) && (content.length || !total));
+          check(total === data.total);
+          const content = pageContent(data);
           for (const item of content) {
             check(segment(item.name) && !seen.has(item.name));
             seen.add(item.name);
@@ -296,6 +401,7 @@ export function openlist(env, origin, request = fetch) {
       const collect = async folder => {
         await scanFolder(folder);
         if (++completed % 10 === 0) progress('running');
+        onProgress?.({directories:completed,discovered:queue.length,files:files.length});
       };
       try {
         while (cursor < queue.length || active.size) {
@@ -325,24 +431,28 @@ export function openlist(env, origin, request = fetch) {
     },
     async resolve(item, clientUserAgent) {
       check(available && this.inScope(item));
-      const path = pathFor(item.folder) + '/' + item.filename;
+      const path = childPath(pathFor(item.folder), item.filename);
       // 115 may bind a link to the actual browser. Use the same agent on both paths.
       if (useNative302) check(typeof clientUserAgent === 'string' && /^[\x20-\x7e]{1,512}$/.test(clientUserAgent));
       const meta = await metadata('get', {path, password:'', refresh:false, page:1, per_page:0},
         useNative302 ? clientUserAgent : undefined);
       check(meta.is_dir === false && meta.name === item.filename && meta.size === item.size &&
         meta.modified === item.modified);
-      if (useNative302) {
-        // Use only the file-scoped signature issued by OpenList. Do not return it to the visitor.
+      if (useNative302 || settings) {
+        // Custom sources can issue only a signed /d/ URL on their configured origin.
         check(typeof meta.sign === 'string' && meta.sign.length > 0 && meta.sign.length <= 1024 &&
           /^[A-Za-z0-9._~+:=/-]+$/.test(meta.sign));
-        const direct = directNativeLink(meta);
+        const direct = useNative302 && directNativeLink(meta);
         if (direct) return direct;
-        const full = [root, item.folder, item.filename].filter(Boolean).join('/');
+        const full = childPath(childPath(root, item.folder), item.filename);
         const encode = value => encodeURIComponent(value).replace(/[!'()*]/g, c =>
           '%' + c.charCodeAt(0).toString(16).toUpperCase());
         const native = new URL('/d' + full.split('/').map(encode).join('/'), base);
         native.searchParams.set('sign',meta.sign);
+        if (!useNative302) {
+          check(meta.sign !== token && meta.sign !== settings.password);
+          return native.href;
+        }
         const response = await request(native.href,{method:'GET',redirect:'manual',
           signal:AbortSignal.timeout(12000),headers:{Range:'bytes=0-0',Accept:'*/*','User-Agent':clientUserAgent}});
         const location = response.headers.get('Location');

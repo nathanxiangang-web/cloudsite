@@ -9,7 +9,7 @@
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/styles.css">
   <script defer src="/common.js"></script>
-  <script defer src="/admin.js"></script>
+  <script type="module" src="/admin.js"></script>
 </head>
 <body class="admin">
 <header class="adminHeader"><div class="wrap bar">
@@ -23,26 +23,62 @@
   <form id="login" class="paper" method="post" action="/api/admin/login" hidden>
     <span class="lock" data-icon="lock"></span>
     <h1>管理员登录</h1>
-    <p class="muted">使用本站独立管理密码，不是网盘密码。</p>
+    <p class="muted">首次登录请使用部署时设置的 ADMIN_PASSWORD，随后连接 OpenList。</p>
     <label>管理密码<input type="password" name="password" autocomplete="current-password" required id="password"></label>
     <p id="loginError" class="error" role="alert"></p>
     <button class="primary" type="submit">登录后台</button>
   </form>
   <section id="dashboard" hidden>
-    <div class="adminTop"><div>
-      <h1>资源管理</h1>
-      <p class="muted">快速同步复用最近 10 分钟的空目录记录；刚把文件放进空目录时，请用全量复核。同步不会修改网盘文件。</p>
-    </div><div><button class="primary" id="sync" data-icon="refresh">快速同步</button> <button type="button" id="syncFull">全量复核</button></div></div>
+    <div class="adminTop">
+      <h1 id="adminTitle">资源管理</h1>
+      <div class="adminActions">
+        <button class="secondary" id="configure" aria-controls="connectionForm" aria-expanded="false" data-icon="settings" hidden>网盘设置</button>
+        <button class="secondary" id="syncFull" hidden>全量复核</button>
+        <button class="primary" id="sync" data-icon="refresh" hidden>快速同步</button>
+      </div>
+    </div>
+    <ol id="steps" hidden aria-label="初始化进度"><li>连接网盘</li><li>同步目录</li><li>查看资源</li></ol>
+    <form id="connectionForm" class="paper setup" method="post" action="/api/admin/openlist" hidden>
+      <h2>连接 OpenList</h2>
+      <p class="muted">使用有读取和下载权限的专用账号。保存时只检查连接和目录，文件会留在网盘中。</p>
+      <label>OpenList 地址<input type="url" name="url" placeholder="https://pan.example.com" inputmode="url" autocapitalize="none" spellcheck="false" autocomplete="off" maxlength="2048" required></label>
+      <div class="formRow">
+        <label>账号<input name="username" placeholder="OpenList 用户名" autocapitalize="none" spellcheck="false" autocomplete="off" required maxlength="256"></label>
+        <label>密码<input type="password" name="password" placeholder="OpenList 登录密码" autocomplete="new-password" maxlength="1024" required></label>
+      </div>
+      <label>映射目录<input name="root" required placeholder="/软件" maxlength="4096" aria-describedby="rootHint" spellcheck="false" autocomplete="off"></label>
+      <p class="muted" id="rootHint">填写账号登录后看到的路径。例如 /软件，填 / 会同步账号下的所有目录。</p>
+      <label class="toggle"><input type="checkbox" name="skipMarkdown" checked>跳过 Markdown 说明文件（.md）</label>
+      <details id="baseDetails"><summary>高级设置</summary>
+        <label>账号根目录<input name="accountBase" placeholder="自动识别" maxlength="4096" spellcheck="false" autocomplete="off"></label>
+        <p class="muted">通常留空即可。仅在自动识别失败时填写 OpenList 为这个账号设置的根路径。</p>
+      </details>
+      <p id="mappingWarning" class="notice" hidden>切换地址、账号或目录会切换软件库，当前资源和分享链接将停止展示。原目录索引会保留。</p>
+      <p id="connectionReport" role="status"></p>
+      <div class="adminActions">
+        <button id="cancelConfiguration" type="button" class="textBtn" hidden>取消</button>
+        <button id="testConnection" type="button" class="secondary">测试连接</button>
+        <button class="primary" id="saveConnection" type="submit">验证并保存</button>
+      </div>
+    </form>
+    <section id="firstSync" class="paper setup" hidden>
+      <span class="lock" data-icon="folder"></span>
+      <h2 id="syncTitle">同步软件目录</h2>
+      <p id="mappedRoot"></p>
+      <p class="muted" id="publishMode"></p>
+      <div class="adminActions"><button id="syncFirst" class="primary" data-icon="refresh">开始全量同步</button></div>
+    </section>
     <div id="syncReport" role="status" hidden></div>
-    <section class="paper adminPanel" aria-label="资源列表">
+    <section class="paper adminPanel" aria-label="资源列表" hidden>
       <div class="controls">
         <div id="tabs" role="group" aria-label="上架状态">
           <button data-status="all" aria-pressed="true">全部</button>
           <button data-status="visible" aria-pressed="false">已上架</button>
           <button data-status="hidden" aria-pressed="false">未上架</button>
         </div>
-        <div class="adminSearch" data-icon="search"><input id="find" type="search" aria-label="搜索资源" placeholder="搜索名称、分类或文件名"></div>
+        <div class="adminSearch" data-icon="search"><input id="find" type="search" maxlength="150" aria-label="搜索资源" placeholder="搜索名称、版本、分类或介绍"></div>
       </div>
+      <p class="muted" id="syncHint"></p>
       <p class="notice" id="disabledNotice" hidden>部分软件暂无可用下载。已上架的软件仍可浏览和分享；有官方来源的条目可前往官网下载。</p>
       <div id="rows" aria-live="polite"></div>
       <div id="adminPages"></div>

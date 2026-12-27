@@ -5,11 +5,12 @@ import {mkdirSync, readFileSync, renameSync, writeFileSync, realpathSync, statSy
 import {homedir} from 'node:os';
 import {join, resolve, extname, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {openlist} from './openlist.mjs';
+import {openlist, normalizeSettings} from './openlist.mjs';
 import {parseOfficialDownloads} from './official-downloads.mjs';
 import {openShareAliases} from './share-aliases.mjs';
 import {openDownloadLimiter, normalizeDownloadClientIp} from './download-limiter.mjs';
 import {traefikClient} from './traefik-client.mjs';
+import {searchResources} from './public/search.js';
 
 const app = fileURLToPath(new URL('.', import.meta.url));
 const publicDir = join(app, 'public');
@@ -54,19 +55,26 @@ function changes(data) {
   }
   return data;
 }
-function catalog(directory, source, autoPublish = false) {
+function catalog(directory, source, autoPublish, config) {
   mkdirSync(directory, {recursive:true, mode:0o700});
   const real = realpathSync(directory);
   if ((real + sep).startsWith(app) || (statSync(real).mode & 0o077) !== 0)
     throw new Error('Use a private STATE_DIR outside the project (chmod 700)');
-  const file = join(real, 'catalog.json');
+  const file = join(real,config && !config.legacyScope ? 'catalog-'+source.scope+'.json' : 'catalog.json');
+  // Filtering is reversible. Keep edits, explicit hides and share IDs on disk.
+  const included = r => !config?.skipMarkdown || r.ext !== 'md';
+  let synced = false;
   let rows = new Map();
   let hiddenIds = new Set();
+  if (!source) return {
+    synced:false, list:()=>[], find:()=>need(false,404,'资源不存在或已下架')
+  };
   try {
     const stored = JSON.parse(readFileSync(file, 'utf8'));
     if (stored.schema !== 1 || stored.scope !== source.scope)
       throw new Error('Use a new STATE_DIR for this OpenList root');
     rows = new Map(stored.resources.filter(source.inScope).map(row => [row.id, row]));
+    synced = true;
     if (Array.isArray(stored.hiddenIds))
       hiddenIds = new Set(stored.hiddenIds.filter(id => typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)));
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -75,16 +83,18 @@ function catalog(directory, source, autoPublish = false) {
     const temp = file + '.' + random() + '.tmp';
     writeFileSync(temp, json, {mode:0o600, flag:'wx', flush:true});
     renameSync(temp, file);
+    synced = true;
     rows = next;
     hiddenIds = hidden;
   }
   return {
+    get synced() { return synced; },
     find(id, admin = false) {
       const record = rows.get(id);
-      need(record && (admin || record.visible === true), 404, '资源不存在或已下架');
+      need(record && included(record) && (admin || record.visible === true), 404, '资源不存在或已下架');
       return record;
     },
-    list(admin = false) { return [...rows.values()].filter(x => admin || x.visible === true); },
+    list(admin = false) { return [...rows.values()].filter(x => included(x) && (admin || x.visible === true)); },
     patch(id, fields) {
       const validated = changes(fields);
       const updated = {...this.find(id, true), ...validated};
@@ -161,11 +171,33 @@ export function createHub(env = process.env, request = fetch) {
   if (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.trim().length < 12)
     throw new Error('ADMIN_PASSWORD must be at least 12 characters');
   const expected = digest(env.ADMIN_PASSWORD);
-  const source = openlist(env, site.origin, request);
   const officialDownloadFor = parseOfficialDownloads(env.CLOUDSITE_OFFICIAL_DOWNLOADS);
   const autoPublish = env.CLOUDSITE_AUTO_PUBLISH === 'true';
   const stateDir = env.STATE_DIR || join(homedir(), '.cloudsite-software-hub');
-  const db = catalog(stateDir, source, autoPublish);
+  const settingsFile = join(stateDir,'openlist-settings.json');
+  const readSettings = path => {
+    if (!path) return null;
+    try { return JSON.parse(readFileSync(path,'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; return null; }
+  };
+  const saved = readSettings(settingsFile);
+  const legacy = !saved && readSettings(env.OPENLIST_LOGIN_FILE);
+  const identity = ({url,username,root,accountBase}) =>
+    digest(JSON.stringify([url,username,root,accountBase])).toString('hex');
+  let settings = saved || (legacy ? {
+    url:new URL(env.OPENLIST_URL).origin, username:legacy.username, password:legacy.password,
+    accountBase:env.OPENLIST_ACCOUNT_BASE || '', root:env.OPENLIST_ROOT.slice((env.OPENLIST_ACCOUNT_BASE || '').length) || '/',
+    legacyScope:true
+  } : null);
+  // Keep only a fingerprint of the original mapping when leaving a legacy site.
+  const legacyId = settings?.legacyScope ? identity(settings) : settings?.legacyId;
+  let mappingId = random();
+  let source = saved ? openlist(env,site.origin,request,saved) :
+    (env.OPENLIST_TOKEN || legacy) ? openlist(env,site.origin,request) : null;
+  // Old installations keep their catalog and share IDs. Every new mapping has
+  // a separate index so returning to the same account restores manual edits.
+  const openCatalog = (provider,config) => catalog(stateDir,provider,autoPublish,config);
+  let db = openCatalog(source,settings);
   const shareAliases = openShareAliases(stateDir);
   const limitDownloads = env.CLOUDSITE_DOWNLOAD_LIMIT === 'true';
   const limiter = limitDownloads ? openDownloadLimiter(stateDir) : null;
@@ -210,7 +242,8 @@ export function createHub(env = process.env, request = fetch) {
     }
   }
   const sessions = new Map(), failures = new Map();
-  let syncing = false, resolving = 0;
+  let syncing = false, configuring = false, resolving = 0;
+  let progress = null;
   const cookieName = secure ? '__Host-hub' : 'hub';
   const cookie = (sid, age) => cookieName + '=' + sid + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age +
     (secure ? '; Secure' : '');
@@ -228,6 +261,15 @@ export function createHub(env = process.env, request = fetch) {
   function invalidateCatalog() {
     snapshot = undefined;
     prepared.clear();
+  }
+  function setupStatus() {
+    const {url,username,root,accountBase} = settings || {};
+    return {mappingId,configured:!!source, synced:db.synced, syncing, autoPublish,
+      recursive:source?.recursive ?? true,
+      connection:settings ? {url,username,root,accountBase,...(settings.skipMarkdown ? {skipMarkdown:true} : {})} : source ? {
+        url:env.OPENLIST_URL, username:'', root:env.OPENLIST_ROOT.slice((env.OPENLIST_ACCOUNT_BASE || '').length),
+        accountBase:env.OPENLIST_ACCOUNT_BASE || ''
+      } : null};
   }
   function prepareKey(item,peer,agent) {
     return digest(JSON.stringify([item.id,peer,agent])).toString('hex');
@@ -303,39 +345,91 @@ export function createHub(env = process.env, request = fetch) {
           res.setHeader('Set-Cookie',cookie('', 0));
           return json({authenticated:false});
         }
+        if (path === '/api/admin/openlist' && post) {
+          const input = await payload(req);
+          need(authenticated(),401,'登录已失效');
+          need(input.mappingId===undefined || input.mappingId===mappingId,409,'网盘设置已变更，请刷新页面');
+          need(!configuring && !syncing,409,'请等待当前操作完成');
+          configuring = true;
+          try {
+            let next, candidate;
+            try {
+              next = normalizeSettings(input,settings);
+              if (input.skipMarkdown===true) next.skipMarkdown=true;
+              candidate = openlist(env,site.origin,request,next);
+            } catch (err) {
+              throw new HttpError(400,err.message==='password' ? '请填写此地址和账号对应的密码。' :
+                '请检查 OpenList 地址、账号和目录。地址应为独立的 HTTPS 站点，目录以 / 开头。');
+            }
+            const probe = await candidate.probe(input.detectBase===true).catch(err=>{
+              if (err.message==='base') throw new HttpError(502,'无法识别账号根目录，请展开高级设置手动填写。');
+              throw new HttpError(502,err.message==='login' ? '无法登录 OpenList，请检查站点地址、账号和密码。' :
+                '已登录，但无法读取映射目录。请核对账号可见的路径和读取权限。');
+            });
+            need(authenticated(),401,'登录已失效');
+            if (input.testOnly === true) return json(probe);
+            const detected=probe.accountBase !== undefined && probe.accountBase!==next.accountBase;
+            if (detected) next.accountBase=probe.accountBase;
+            if (legacyId) {
+              if (legacyId===identity(next)) next.legacyScope=true;
+              else next.legacyId=legacyId;
+            }
+            if (detected || next.legacyScope) {
+              candidate=openlist(env,site.origin,request,next);
+            }
+            const nextDb = openCatalog(candidate,next);
+            const temp = settingsFile+'.'+random()+'.tmp';
+            writeFileSync(temp,JSON.stringify(next),{mode:0o600, flag:'wx', flush:true});
+            renameSync(temp,settingsFile);
+            settings=next;
+            source=candidate;
+            db=nextDb;
+            mappingId=random();
+            invalidateCatalog();
+            return json({total:probe.total,setup:setupStatus()});
+          } finally { configuring=false; }
+        }
+        if (path === '/api/admin/sync' && read) return json({syncing,progress});
         if (path === '/api/admin/sync' && post) {
-          need(!syncing, 409, '同步正在进行');
+          need(!params.has('mapping') || params.get('mapping')===mappingId,409,'网盘设置已变更，请刷新页面');
+          need(source && !configuring && !syncing, 409, '请先完成网盘配置并等待当前操作结束');
           syncing = true;
+          progress = null;
           try {
             const stats = {};
             const full = params.get('mode') === 'full';
-            const items = await source.list({full,stats}).catch(() => {
+            const items = await source.list({full,stats,onProgress:status=>{progress=status;}}).catch(() => {
               throw new HttpError(502, '网盘目录读取失败，已保留上次同步结果');
             });
             need(authenticated(), 401, '登录已失效');
             db.replace(items);
             invalidateCatalog();
-            return json(autoPublish ? {count:items.length, visible:db.list().length, autoPublish:true,
-              ...(env.OPENLIST_RECURSIVE === 'true' ? {stats} : {})} : {count:items.length});
-          } finally { syncing = false; }
+            const count=db.list(true).length;
+            const summary={count,...(count<items.length ? {skipped:items.length-count} : {})};
+            return json(autoPublish ? {...summary, visible:db.list().length, autoPublish:true,
+              ...(source.recursive ? {stats} : {})} : summary);
+          } finally { syncing = false; progress=null; }
         }
-        if (path === '/api/admin/resources' && read) return json({resources:db.list(true).map(expose)});
+        if (path === '/api/admin/resources' && read) return json({
+          resources:db.list(true).map(expose),
+          setup:setupStatus()
+        });
         const edit = path.match(/^\/api\/admin\/resources\/([a-f0-9]{32})$/);
         if (edit && req.method === 'PATCH') {
           const data = await payload(req);
           need(authenticated(), 401, '登录已失效');
+          need(source && !configuring && !syncing,409,'请先完成网盘配置并等待当前操作结束');
           const updated = db.patch(edit[1],data);
           invalidateCatalog();
           return json(expose(updated));
         }
       }
       if (path === '/api/resources' && read) {
-        const q = (params.get('q') || '').trim().toLowerCase();
+        const q = (params.get('q') || '').trim();
         const category = params.get('category') || '';
         need(q.length <= 256 && category.length <= 80);
-        const resources = publicRows().filter(x => (!category || x.category === category) &&
-          (!q || [x.title,x.description,x.filename,x.version,x.category].some(v => v.toLowerCase().includes(q))));
-        return json({resources});
+        const rows = category ? publicRows().filter(x => x.category === category) : publicRows();
+        return json({resources:searchResources(rows,q)});
       }
       const warm = path.match(/^\/api\/resources\/([a-f0-9]{32})\/prepare$/);
       if (warm && post) {

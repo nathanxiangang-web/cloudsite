@@ -9,7 +9,7 @@ server {
     allow __LAN_CIDR__;
     deny all;
 
-    location ~ "^/(?:admin/?|admin\.html|admin\.js|api/admin/(?:session|login|logout|sync|resources(?:/[a-f0-9]{32})?))$" {
+    location ~ "^/(?:admin/?|admin\.html|admin\.js|api/admin/(?:session|login|logout|openlist|sync|resources(?:/[a-f0-9]{32})?))$" {
         limit_except GET HEAD POST PATCH { deny all; }
         proxy_pass_request_headers off;
         proxy_set_header Host 127.0.0.1:8787;
@@ -21,7 +21,7 @@ server {
         proxy_pass http://127.0.0.1:8787$uri$is_args$args;
     }
 
-    location ~ "^/(?:$|index\.html$|styles\.css$|common\.js$|catalog\.js$|share\.js$|mark\.svg$|illustration\.svg$|api/resources$|api/resources/[a-f0-9]{32}$|api/shares/[A-Za-z0-9_-]{8}$|(?:resource|share)/[a-f0-9]{32}/?$|s/[A-Za-z0-9_-]{8}/?$)" {
+    location ~ "^/(?:$|index\.html$|styles\.css$|common\.js$|catalog\.js$|search\.js$|share\.js$|mark\.svg$|illustration\.svg$|api/resources$|api/resources/[a-f0-9]{32}$|api/shares/[A-Za-z0-9_-]{8}$|(?:resource|share)/[a-f0-9]{32}/?$|s/[A-Za-z0-9_-]{8}/?$)" {
         limit_except GET HEAD { deny all; }
         proxy_pass_request_headers off;
         proxy_set_header Host 127.0.0.1:8787;

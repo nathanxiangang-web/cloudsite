@@ -1,10 +1,19 @@
-'use strict';
+import {searchResources} from './search.js';
 const adminApi = '/api/admin/';
 const editor = $('#editor'), edit = $('#edit');
+const connection=$('#connectionForm'), fields=connection.elements;
+let setup, refreshTimer;
 let rows=[], selected, filter='all', current=1, busy=false, revision=0;
 const limit=30;
 function loginScreen(message='') {
   revision++;
+  clearTimeout(refreshTimer);
+  busy=false;
+  setup=null;
+  connection.reset();
+  connection.hidden=true;
+  $('#firstSync').hidden=$('#steps').hidden=$('.adminPanel').hidden=true;
+  $('#mappedRoot').textContent=$('#connectionReport').textContent='';
   editor.close();
   edit.reset();
   $('#login').reset();
@@ -52,10 +61,12 @@ $('#logout').onclick=async()=>{
   finally {$('#logout').disabled=false;}
 };
 async function dashboard() {
+  clearTimeout(refreshTimer);
   const myRevision=++revision;
+  let syncing=false;
   $('#dashboard').hidden=$('#logout').hidden=false;
   $('#login').hidden=$('#sessionStatus').hidden=true;
-  $('#sync').disabled=$('#syncFull').disabled=true;
+  setBusy(true);
   rows=[];
   $('#rows').replaceChildren(el('p','muted','正在读取资源…'));
   $('#adminPages').replaceChildren();
@@ -63,19 +74,148 @@ async function dashboard() {
     const data=await request(adminApi+'resources');
     if (myRevision!==revision) return;
     rows=data.resources;
+    setup=data.setup;
+    syncing=setup.syncing;
+    showSettings(!setup.configured);
+    if (setup.syncing) {
+      showReport('正在同步目录，完成后会自动刷新。');
+      monitorSync(myRevision,true);
+    } else if ($('#syncReport').dataset.polling) {
+      showReport('同步已结束，请核对资源列表。');
+    }
+    $('#syncReport').dataset.polling=setup.syncing?'yes':'';
     render();
   } catch(error) {
     if (myRevision!==revision) return;
     if (error.status===401) return handleError(error);
+    connection.hidden=$('#firstSync').hidden=$('#steps').hidden=$('.adminTop .adminActions').hidden=true;
+    $('.adminPanel').hidden=false;
+    $('.controls').hidden=true;
     const retry=action('重新加载','secondary','refresh');
     retry.onclick=dashboard;
     $('#rows').replaceChildren(panel('无法读取资源',explain(error),retry));
-  } finally {if (myRevision===revision) $('#sync').disabled=$('#syncFull').disabled=false;}
+  } finally {if (myRevision===revision) setBusy(syncing);}
+}
+function setBusy(value) {
+  busy=value;
+  for (const button of document.querySelectorAll('#dashboard button:not(.pager button),#dashboard input')) button.disabled=value;
+  $('#dashboard').setAttribute('aria-busy',String(value));
+}
+function showReport(message,failed=false) {
+  const report=$('#syncReport');
+  report.hidden=false;
+  report.className=failed?'notice error':'notice';
+  report.textContent=message;
+}
+function monitorSync(myRevision,resume=false) {
+  clearTimeout(refreshTimer);
+  refreshTimer=setTimeout(async()=>{
+    if (revision!==myRevision || !busy) return;
+    try {
+      const {syncing,progress}=await request(adminApi+'sync');
+      if (revision!==myRevision || !busy) return;
+      if (!syncing) {
+        if (resume) await dashboard();
+        return;
+      }
+      if (progress) showReport('已读取 '+progress.directories+' / '+progress.discovered+' 个目录，找到 '+progress.files+' 个文件。');
+    } catch(error) {
+      if (revision!==myRevision || !busy) return;
+      if (error.status===401) return loginScreen(explain(error));
+      if (resume) return dashboard();
+    }
+    monitorSync(myRevision,resume);
+  },2000);
+}
+function showSettings(open) {
+  $('.adminTop .adminActions').hidden=false;
+  const first=!setup.synced;
+  $('#adminTitle').textContent=first?'设置软件库':'资源管理';
+  $('#configure').hidden=!setup.configured || open;
+  $('#configure').setAttribute('aria-expanded',String(open));
+  $('#steps').hidden=!first;
+  const step=open?0:1;
+  [...$('#steps').children].forEach((node,n)=>{
+    if (n===step) node.setAttribute('aria-current','step');
+    else node.removeAttribute('aria-current');
+    node.classList.toggle('done',n<step);
+  });
+  connection.hidden=!open;
+  $('#firstSync').hidden=open || !first;
+  $('.adminPanel').hidden=open || first;
+  $('.controls').hidden=false;
+  $('#sync').hidden=$('#syncFull').hidden=open || first;
+  $('#cancelConfiguration').hidden=!setup.configured;
+  $('#connectionReport').textContent='';
+  connection.reset();
+  if (open) {
+    $('#syncReport').hidden=true;
+    for (const key of ['url','username','root','accountBase']) fields[key].value=setup.connection?.[key] || '';
+    fields.skipMarkdown.checked=setup.connection ? !!setup.connection.skipMarkdown : true;
+    $('#baseDetails').open=false;
+    checkIdentity();
+  } else {
+    $('#mappedRoot').textContent=setup.connection.root;
+    $('#publishMode').textContent=(setup.recursive?'将读取此目录及其子目录。':'只读取服务器指定的目录。')+
+      (setup.autoPublish?'同步会自动上架文件，请先确认这些内容可以公开。':'同步后文件默认未上架。请在列表中编辑并勾选「上架到软件库」。');
+    $('#syncHint').textContent=(!rows.length?'目录中没有可导入的文件。请检查网盘设置，添加文件后再全量复核。':
+      rows.some(r=>r.visible)?'快速同步会复用近期空目录记录。刚向空目录添加文件时，请用全量复核。':
+      '当前没有公开资源。点击「编辑」核对文件，勾选「上架到软件库」并保存。');
+  }
+}
+function checkIdentity() {
+  const previous=setup.connection;
+  const changed=key=>fields[key].value.trim().replace(/\/$/,'')!==(previous?.[key] || '').replace(/\/$/,'');
+  const same=previous?.username && !changed('url') && fields.username.value.trim()===previous.username;
+  fields.password.required=!same;
+  fields.password.placeholder=same?'留空保留原密码':'OpenList 登录密码';
+  $('#mappingWarning').hidden=!previous || !!(same && !changed('root') && !changed('accountBase'));
+  $('#connectionReport').textContent='';
+}
+connection.oninput=e=>{
+  if (e.target===fields.url || e.target===fields.username) {
+    fields.accountBase.value='';
+    fields.password.value='';
+  }
+  checkIdentity();
+};
+$('#configure').onclick=()=>{showSettings(true);fields.url.focus();};
+$('#cancelConfiguration').onclick=()=>{showSettings(false);$('#configure').focus();};
+$('#testConnection').onclick=()=>{if (connection.reportValidity()) configure(true);};
+connection.onsubmit=e=>{e.preventDefault(); configure(false);};
+async function configure(testOnly) {
+  if (busy) return;
+  const myRevision=revision;
+  const data=Object.fromEntries(new FormData(connection));
+  const report=$('#connectionReport');
+  report.className='muted';
+  report.textContent='正在验证账号和目录读取权限…';
+  setBusy(true);
+  try {
+    const result=await request(adminApi+'openlist','POST',{
+      ...data,testOnly,mappingId:setup.mappingId,detectBase:!data.accountBase,skipMarkdown:fields.skipMarkdown.checked
+    });
+    if (myRevision!==revision) return;
+    if (testOnly) {
+      report.className='success';
+      report.textContent='连接成功，当前目录有 '+result.total+' 项。'+
+        (result.accountBase?'已识别账号根目录 '+result.accountBase+'。':'')+'尚未保存。';
+      return;
+    }
+    fields.password.value='';
+    filter='all'; current=1; $('#find').value='';
+    toast('已保存网盘设置');
+    await dashboard();
+  } catch(error) {
+    if (myRevision!==revision) return;
+    if (error.status===401) return loginScreen(explain(error));
+    report.className='error';
+    report.textContent=error.status===409?'网盘设置或同步状态已变更，请刷新后重试。':
+      [400,502].includes(error.status) && error.reason ? error.reason : explain(error);
+  } finally { if (myRevision===revision) setBusy(false); }
 }
 function render() {
-  const term=$('#find').value.toLowerCase().trim();
-  const shown=rows.filter(r=>(filter==='all'||r.visible===(filter==='visible')) &&
-    (!term || [r.filename,r.title,r.category,r.version].some(v=>v?.toLowerCase().includes(term))));
+  const shown=searchResources(rows.filter(r=>filter==='all'||r.visible===(filter==='visible')), $('#find').value);
   const total=Math.ceil(shown.length/limit);
   current=Math.min(current,total || 1);
   const live=rows.filter(r=>r.visible).length;
@@ -88,8 +228,11 @@ function render() {
   const target=$('#rows');
   target.replaceChildren();
   if (!shown.length) {
-    target.append(rows.length ? panel('没有匹配的资源','请修改搜索词或上架状态。') :
-      panel('尚未同步资源','点击「同步网盘」读取已配置目录中的软件。'));
+    if (rows.length) {
+      const reset=action('清空筛选','secondary');
+      reset.onclick=()=>{filter='all'; current=1; $('#find').value=''; render();};
+      target.append(panel('没有匹配的资源','试试更短的关键词，或查看全部上架状态。',reset));
+    }
   } else {
     const header=el('div','row headRow');
     for (const key of ['软件 / 文件名','分类','大小','状态','操作']) header.append(el('span',null,key));
@@ -104,7 +247,6 @@ function render() {
     main.append(logo(r),data);
     const editButton=action('编辑','textBtn','edit');
     editButton.setAttribute('aria-label','编辑 '+label(r));
-    editButton.disabled=busy;
     editButton.onclick=()=>openEdit(r);
     row.append(main,el('span','rowCategory',r.category),el('span','rowSize',formattedSize(r.size)),
       el('span',r.visible?'status live':'status',r.visible?'已上架':'未上架'),editButton);
@@ -113,36 +255,36 @@ function render() {
   pages($('#adminPages'),current,total,n=>{current=n;render();$('.adminPanel').scrollIntoView();});
 }
 for (const b of document.querySelectorAll('[data-status]')) b.onclick=()=>{if (!busy) {filter=b.dataset.status; current=1;render();}};
-$('#find').oninput=()=>{if (!busy) {current=1;render();}};
+$('#find').oninput=e=>{if (!busy && !e.isComposing) {current=1;render();}};
+$('#find').oncompositionend=()=>{current=1;render();};
 async function syncDirectory(full){
+  if (busy) return;
   const report=$('#syncReport');
   const myRevision=revision;
-  busy=true;
-  $('#sync').disabled=$('#syncFull').disabled=true;
-  report.hidden=false;
-  report.className='notice';
-  report.textContent='正在读取网盘目录，请勿重复同步…';
-  render();
+  setBusy(true);
+  showReport('正在读取网盘目录，大型目录可能需要几分钟…');
+  monitorSync(myRevision);
   try {
-    const result=await request(adminApi+'sync'+(full?'?mode=full':''),'POST');
+    const result=await request(adminApi+'sync?mapping='+encodeURIComponent(setup.mappingId)+(full?'&mode=full':''),'POST');
     if (myRevision!==revision) return;
-    report.textContent=result.autoPublish ? '同步完成，共读取 '+result.count+' 个文件，已上架 '+result.visible+' 个。' : '同步完成，共读取 '+result.count+' 个文件。请核对未上架的软件。';
+    report.textContent='同步完成，收录 '+result.count+' 个文件。'+(result.autoPublish ? '已上架 '+result.visible+' 个。' : '请核对未上架的软件。');
+    if (result.skipped) report.textContent+=' 跳过 '+result.skipped+' 个说明文件。';
     if (result.stats) report.textContent+=' 复用 '+result.stats.emptyCacheHits+' 个近期空目录缓存。';
-    busy=false;
     await dashboard();
   } catch(error) {
     if (myRevision!==revision) return;
     if (error.status===401) return handleError(error);
     report.className='notice error';
-    report.textContent=error.status===502 ? '读取网盘失败，已保留上次同步结果。请检查目录与连接。' :
-      error.status===409 ? '已有同步在进行，请稍后刷新。' : '暂时无法确认同步结果，请刷新后查看。';
+    report.textContent=error.status===502 ? '读取网盘失败。请在「网盘设置」中测试连接，核对映射目录后重试。已有索引保持不变。' :
+      error.status===409 ? '网盘设置或同步状态已变更，请核对后再试。' : '暂时无法确认同步结果，请刷新后查看。';
+    if (error.status===409) await dashboard();
   } finally {
-    busy=false;
-    if (myRevision===revision) {$('#sync').disabled=$('#syncFull').disabled=false;render();}
+    if (myRevision===revision) {clearTimeout(refreshTimer);setBusy(false);}
   }
 }
 $('#sync').onclick=()=>syncDirectory(false);
 $('#syncFull').onclick=()=>syncDirectory(true);
+$('#syncFirst').onclick=()=>syncDirectory(true);
 function openEdit(r) {
   if (busy) return;
   selected=r;
