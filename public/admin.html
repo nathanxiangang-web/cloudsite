@@ -22,8 +22,10 @@
   <p id="sessionStatus" role="status">正在验证登录状态…</p>
   <form id="login" class="paper" method="post" action="/api/admin/login" hidden>
     <input type="hidden" name="username" value="admin" autocomplete="username">
-    <span class="lock" data-icon="lock"></span>
-    <h1 id="loginTitle">管理员登录</h1>
+    <div class="loginHead">
+      <h1 id="loginTitle">管理员登录</h1>
+      <img class="art" src="/illustration.svg" alt="">
+    </div>
     <p class="muted" id="loginHint"></p>
     <label>管理密码<input type="password" name="password" autocomplete="current-password" required id="password"></label>
     <p id="loginError" class="error" role="alert"></p>

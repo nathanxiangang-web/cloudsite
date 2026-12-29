@@ -12,7 +12,7 @@ let page = Math.max(1, parseInt(params.get('page'),10) || 1);
 let records, loadedAt = 0, loading = false, typing;
 const stale = () => Date.now()-loadedAt > 60_000;
 const pageSize = 24;
-const search=$('#search'), order=$('#sort'), picker=$('#category');
+const search=$('#search'), order=$('#sort');
 let preference=['size','title','modified'].includes(params.get('sort')) ? params.get('sort') : '';
 const filters=new Map();
 
@@ -40,23 +40,17 @@ function renderFilters(data) {
   const names = [...new Set(data.map(r=>r.category).filter(Boolean))].sort(byTitle.compare);
   if (category && !names.includes(category)) names.push(category);
   $('#filters').replaceChildren();
-  picker.replaceChildren();
   filters.clear();
   for (const key of ['',...names]) {
-    const name=key || '全部软件';
-    const button=action('','chip',key ? categories.get(key)?.[0] || 'folder' : 'grid');
+    const button=action(key || '全部','chip',key ? null : 'grid');
     const count=el('span','quantity');
-    button.append(el('span','filterName',name),count);
+    button.append(count);
     button.onclick=()=>selectCategory(key);
     $('#filters').append(button);
-    const option=new Option(name,key);
-    picker.append(option);
-    filters.set(key,{button,count,option,name});
+    filters.set(key,{button,count});
   }
 }
-picker.onchange=()=>selectCategory(picker.value);
-function submitQuery(e) {
-  e?.preventDefault();
+function submitQuery() {
   clearTimeout(typing);
   query=search.value.trim();
   searchControls();
@@ -64,7 +58,12 @@ function submitQuery(e) {
   if (records) renderList();
   if (stale()) load();
 }
-$('#searchForm').onsubmit=submitQuery;
+$('#searchForm').onsubmit=e=>{
+  e.preventDefault();
+  submitQuery();
+  $('#listTitle').focus({preventScroll:true});
+  $('#results .card, #results .state')?.scrollIntoView({block:'nearest'});
+};
 search.oninput=e=>{
   clearTimeout(typing);
   searchControls();
@@ -88,8 +87,8 @@ document.addEventListener('keydown',e=>{
 order.onchange=()=>{preference=order.value==='relevance'?'':order.value; submitQuery();};
 
 function card(r) {
-  const row=el('li','resultRow');
-  const a = el('a','card');
+  const row=el('li','card');
+  const a = el('a','cardMain');
   a.href = '/resource/'+encodeURIComponent(r.id);
   a.onclick=e=>{
     if (!plainClick(e)) return;
@@ -102,20 +101,23 @@ function card(r) {
     showPage();
   };
   const copy=el('div','cardCopy');
-  const heading=el('h3',null,label(r));
-  heading.title=label(r);
-  const subtitle=[r.category, r.version && !label(r).includes(r.version) ? version(r) : '', r.description].filter(Boolean);
-  copy.append(heading,el('p','subtitle',subtitle.join(' · ') || r.filename));
-  const info=el('div','fileMeta');
-  info.append(el('span',null,formattedSize(r.size)),el('span',null,dateLabel(r.modified)));
-  a.append(logo(r),copy,el('span','ext',ext(r) || '文件'),info);
+  a.title=label(r);
+  const tags=el('div','tags');
+  for (const value of [r.category,version(r)].filter(Boolean)) tags.append(el('span',null,value));
+  copy.append(el('h3',null,label(r)),tags);
+  const title=el('div','cardTitle');
+  title.append(logo(r),copy);
+  a.append(title,el('p','summary',r.description || r.filename));
+  const foot=el('div','cardFoot');
+  foot.append(el('span','ext',ext(r) || '文件'),el('span',null,formattedSize(r.size)),
+    el('span','cardDate',dateLabel(r.modified)));
   const share=action('','iconBtn','copy');
   share.title='复制分享链接';
   share.setAttribute('aria-label','复制 '+label(r)+' 的分享链接');
   share.onclick=()=>{$('#shareName').textContent=label(r);copyLink(shareUrl(r));};
-  row.append(a);
-  if (r.available===true) row.append(downloadLink(r,true));
-  row.append(share);
+  foot.append(share);
+  if (r.available===true) foot.append(downloadLink(r,true));
+  row.append(a,foot);
   return row;
 }
 function renderList() {
@@ -123,14 +125,12 @@ function renderList() {
   order.value=preference || (query?'relevance':'modified');
   const matches=searchResources(records,query);
   const counts=new Map();
-  for (const r of matches) counts.set(r.category,(counts.get(r.category)||0)+1);
-  for (const [key,{button,count,option,name}] of filters) {
+  if (query) for (const r of matches) counts.set(r.category,(counts.get(r.category)||0)+1);
+  for (const [key,{button,count}] of filters) {
     const amount=key ? counts.get(key)||0 : matches.length;
     button.setAttribute('aria-pressed',String(category===key));
-    count.textContent=amount;
-    option.textContent=name+' ('+amount+')';
+    count.textContent=query && amount ? amount : '';
   }
-  picker.value=category;
   const rows=category ? matches.filter(r=>r.category===category) : matches;
   const sort=order.value;
   if (sort!=='relevance') rows.sort((a,b)=>(sort==='modified' ? stamp(b.modified)-stamp(a.modified) :
@@ -139,13 +139,13 @@ function renderList() {
   page = Math.min(page,total || 1);
   updateUrl();
   $('#listTitle').textContent=category || (query?'搜索结果':'全部软件');
-  $('#count').textContent=rows.length+' 项';
+  $('#count').textContent=rows.length+' 款';
   if (rows.length) {
     const list=el('ul','cards');
     for (const item of rows.slice((page-1)*pageSize,page*pageSize)) list.append(card(item));
     $('#results').replaceChildren(list);
   } else if (category && matches.length) {
-    const reset=action('查看全部 '+matches.length+' 项','secondary');
+    const reset=action('查看全部 '+matches.length+' 款','secondary');
     reset.onclick=()=>selectCategory('');
     $('#results').replaceChildren(panel('当前分类没有匹配项','其他分类中有符合条件的软件。',reset));
   } else if (query || category) {
