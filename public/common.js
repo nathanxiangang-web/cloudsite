@@ -215,7 +215,7 @@ function downloadActions(r) {
     official.rel='noopener noreferrer';
     group.append(official,el('p','muted','官网提供最新版，可能与网盘存档版本不同。'));
   }
-  if (ready) group.append(el('p','muted','由网盘提供文件，可在浏览器下载列表中查看进度。'));
+  if (ready) group.append(el('p','muted','网盘直连，在浏览器查看进度。'));
   else if (!r.officialDownload) group.append(el('p','muted','暂时不能下载，仍可复制链接分享文件信息。'));
   return group;
 }

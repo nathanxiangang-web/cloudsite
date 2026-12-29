@@ -86,7 +86,7 @@ nav button:hover,.back:hover,.textBtn:hover {color:var(--blue)}
   position:relative;isolation:isolate;background:var(--sky)
 }
 :is(.hero,.detailHero,.shareHero,.loginHead)::before {
-  content:"";position:absolute;inset:0;z-index:-1;
+  content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;
   background:linear-gradient(90deg,#86aaf131 1px,transparent 1px) 50% / 28px 28px,
     linear-gradient(0deg,#86aaf131 1px,transparent 1px) 50% / 28px 28px;
   mask-image:linear-gradient(90deg,transparent 28%,#000 100%);
@@ -467,7 +467,7 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 .shareHero .overline {font-family:inherit;font-weight:650;font-size:14px;letter-spacing:1px}
 .shareHero h1 {margin:11px 0 12px;font-size:clamp(1.7rem,3.5vw,2.6rem);line-height:1.23;letter-spacing:-.025em}
 #sharedCategory {color:var(--muted);font-size:15px;line-height:1.7;font-variant-numeric:tabular-nums}
-.shareBody {display:grid;grid-template-columns:minmax(0,1fr) minmax(276px,36%);gap:5%;padding:36px 5% 40px}
+.shareBody {display:grid;grid-template-columns:minmax(0,1fr) minmax(324px,42%);gap:5%;padding:36px 5% 40px}
 .shareBody h2,.shareCopy label {font-size:18px;font-weight:680;line-height:1.4}
 #shareDescription {margin-top:26px}
 #shareDescription .prose {margin:10px 0 0}
@@ -476,7 +476,7 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 .shareGet :is(.primary,.secondary) {width:100%;min-height:48px;padding:8px 12px}
 .shareGet .muted {font-size:13px;color:var(--muted)}
 .shareCopy {border-top:1px solid var(--border);padding-top:23px;margin-top:23px}
-#shareLink {font:14px/1.5 Consolas,monospace;color:var(--muted);background:var(--bg);margin:12px 0}
+#shareLink {font:14px/1.5 Consolas,monospace;text-overflow:ellipsis;color:var(--muted);background:var(--bg);margin:12px 0}
 #copyHint {margin-top:8px}
 #shareState h1 {font-size:22px;margin-bottom:10px}
 @media(max-width:720px) {
@@ -492,6 +492,6 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   .shareGet {grid-row:1;padding:0 0 20px;border:0;border-bottom:1px solid var(--border)}
   .shareCopy {padding:0;border:0;margin:16px 0 0}
   .shareCopy label {font-size:15px}
-  #shareLink {font-size:16px;margin:8px 0}
+  #shareLink {font-family:inherit;font-size:clamp(.875rem,4.2vw,1rem);padding-inline:8px;margin:8px 0}
   .shareFoot {padding:16px 0 24px}
 }
