@@ -1,24 +1,27 @@
-// Isolated manual import; never crawls, writes upstream, or follows a file link.
+// Read-only OpenList adapter. Traversal stays within the configured root.
 // https://openlistteam.github.io/docs/guide/api/fs.html
 // https://fox.oplist.org/538914370e0
 import {createHash} from 'node:crypto';
 import {BlockList, isIP} from 'node:net';
 import {readFileSync, writeFileSync, renameSync, unlinkSync} from 'node:fs';
 import {join} from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
 
 const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const softwareRoot = '/115网盘/CloudSite/软件';
 const sections = new Set(['游戏与娱乐','系统与装机','网络与通信','图像与设计','开发工具','多媒体','CAD与工程','办公与文档']);
 const categories = {
-  Windows: 'exe msi msix msixbundle appx appxbundle',
+  Windows: 'exe msi msu msix msixbundle appx appxbundle',
   macOS: 'dmg pkg',
   Linux: 'deb rpm appimage flatpak snap',
   Android: 'apk aab xapk apks',
-  压缩包: 'zip 7z rar tar gz bz2 xz zst iso tgz',
+  压缩包: 'zip 7z rar tar gz bz2 xz zst tgz',
+  镜像: 'iso img',
   其他: 'ipa hap vsix crx jar bin'
 };
 const extensions = new Map(Object.entries(categories).flatMap(([group, list]) =>
   list.split(' ').map(ext => [ext, group])));
+export const softwareFile = ext => extensions.has(ext);
 
 function check(condition) {
   if (!condition) throw new Error('OpenList metadata or delivery policy mismatch');
@@ -173,7 +176,7 @@ function entry(file, folder, scope, includeOther = false) {
   const filename = file.name;
   const dot = filename.lastIndexOf('.');
   const ext = dot > 0 ? filename.slice(dot + 1).toLowerCase() : '';
-  if ((!includeOther && !extensions.has(ext)) || filename.startsWith('.')) return null;
+  if ((!includeOther && !softwareFile(ext)) || filename.startsWith('.')) return null;
   check(typeof file.modified === 'string' && Number.isFinite(Date.parse(file.modified)));
   const id = hash([scope, folder, filename]).slice(0, 32);
   const stem = dot > 0 ? filename.slice(0, dot) : filename;
@@ -183,10 +186,11 @@ function entry(file, folder, scope, includeOther = false) {
 }
 
 class SessionExpired extends Error {}
+class TemporaryFailure extends Error {}
 async function jsonMetadata(response) {
-  if (response.status === 401) {
+  if ([401,502,503,504].includes(response.status)) {
     await response.body?.cancel();
-    throw new SessionExpired();
+    throw response.status===401 ? new SessionExpired() : new TemporaryFailure();
   }
   check(response.status === 200 && /^application\/json\b/i.test(response.headers.get('content-type') || ''));
   const chunks = [];
@@ -198,6 +202,7 @@ async function jsonMetadata(response) {
   }
   const result = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   if (result.code === 401) throw new SessionExpired();
+  if ([502,503,504].includes(result.code)) throw new TemporaryFailure();
   check(result.code === 200 && result.data && typeof result.data === 'object');
   return result.data;
 }
@@ -307,7 +312,7 @@ export function openlist(env, origin, request = fetch, settings = null) {
   }
   return {
     scope, available, useNative302, recursive,
-    async probe(detectBase=false) {
+    async probe(detectBase=false,preview=false) {
       try {
         if (!token) await renew();
       } catch { throw new Error('login'); }
@@ -324,8 +329,16 @@ export function openlist(env, origin, request = fetch, settings = null) {
       }
       try {
         const page = await metadata('list', {path:apiRoot, password:'', refresh:false, page:1, per_page:200});
-        check(pageContent(page).every(item => item && segment(item.name) && typeof item.is_dir === 'boolean'));
-        return {total:page.total,...(detectBase ? {accountBase} : {})};
+        const entries=pageContent(page);
+        check(entries.every(item => item && segment(item.name) && typeof item.is_dir === 'boolean'));
+        const result={total:page.total,...(detectBase ? {accountBase} : {})};
+        if (preview) {
+          result.root=apiRoot;
+          result.folders=entries.filter(item=>item.is_dir && !item.name.startsWith('.'))
+            .map(item=>childPath(apiRoot,item.name));
+          result.more=entries.length<page.total;
+        }
+        return result;
       } catch { throw new Error('directory'); }
     },
     inScope: item => (recursive ? isRelativeFolder(item.folder) : folders.includes(item.folder)) &&
@@ -347,6 +360,26 @@ export function openlist(env, origin, request = fetch, settings = null) {
           requests, upstreamMs, maxMs, emptyDirectories:newEmpty.size, emptyCacheHits,
           durationMs:Date.now()-started}));
       };
+      // Retry just the affected list page. Authentication and invalid metadata fail closed.
+      async function readPage(path,page,retry=true) {
+        if (--budget < 0) throw new Error('request-budget');
+        if (Date.now() >= deadline) throw new Error('scan-deadline');
+        const start=Date.now();
+        try {
+          return await metadata('list',{path,password:'',refresh:false,page,per_page:200});
+        } catch (error) {
+          const temporary=error instanceof TemporaryFailure || error.name==='TimeoutError' ||
+            ['ECONNRESET','ETIMEDOUT','UND_ERR_SOCKET','UND_ERR_CONNECT_TIMEOUT','EAI_AGAIN'].includes(error.cause?.code);
+          if (!retry || !token || !temporary) throw error;
+        } finally {
+          const took=Date.now()-start;
+          requests++;
+          upstreamMs+=took;
+          maxMs=Math.max(maxMs,took);
+        }
+        await delay(350);
+        return readPage(path,page,false);
+      }
       async function scanFolder(folder) {
         const savedAt = cachedEmpty.get(folder);
         if (savedAt !== undefined) {
@@ -357,18 +390,7 @@ export function openlist(env, origin, request = fetch, settings = null) {
         const seen = new Set();
         let total;
         for (let page = 1; ; page++) {
-          if (--budget < 0) throw new Error('request-budget');
-          if (Date.now() >= deadline) throw new Error('scan-deadline');
-          const requestStart = Date.now();
-          let data;
-          try {
-            data = await metadata('list', {path:pathFor(folder), password:'', refresh:false, page, per_page:200});
-          } finally {
-            const took = Date.now() - requestStart;
-            requests++;
-            upstreamMs += took;
-            maxMs = Math.max(maxMs,took);
-          }
+          const data=await readPage(pathFor(folder),page);
           if (total === undefined) total = data.total;
           check(total === data.total);
           const content = pageContent(data);

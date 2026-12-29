@@ -12,14 +12,7 @@ async function loadShare() {
     document.title=title+' · 资源分享 · CloudSite';
     $('#sharedTitle').textContent=title;
     $('#sharedCategory').textContent=[r.category,version(r),formattedSize(r.size)].filter(Boolean).join('  ·  ');
-    const meta=$('#sharedMeta');
-    meta.replaceChildren();
-    for (const [name,value] of [['文件名',r.filename],['文件格式',ext(r)],['版本',version(r)],
-      ['文件大小',formattedSize(r.size)],['更新时间',dateLabel(r.modified)]]) {
-      const dd=el('dd',null,value||'未标注');
-      dd.dir='auto';
-      meta.append(el('dt',null,name),dd);
-    }
+    $('#shareDescription').before(fileFacts(r));
     $('#shareDescription').hidden=!r.description;
     $('#shareDescription p').textContent=r.description||'';
     $('#shareDownloads').replaceChildren(downloadActions(r));

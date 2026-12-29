@@ -13,7 +13,6 @@ const strokes = {
   help:'M22 12a10 10 0 1 0-20 0 10 10 0 0 0 20 0M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01',
   game:'M8 6h8c3 0 4 2 5 7l1 5c-.2 2-2.2 3-4 1l-3-3H9l-3 3c-2 2-4 1-4-1l1-5c1-5 2-7 5-7zM6 11h4M8 9v4M15 12h.2M18 10h.2',
   ruler:'M3 15 15 3l6 6L9 21zM7 11l2 2m1-5 3 3m0-6 2 2',
-  list:'M3 6h1m4 0h13M3 12h1m4 0h13M3 18h1m4 0h13',
   search:'M17 17l4 4 M19 11a8 8 0 1 0-16 0 8 8 0 1 0 16 0',
   download:'M12 3v12m-5-5 5 5 5-5M3 15v5h18v-5',
   share:'M9 8h8v8M17 8 7 18 M14 3h7v7M5 5H3v16h16v-3',
@@ -26,14 +25,12 @@ const strokes = {
   grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   box:'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5',
   screen:'M2 4h20v13H2zM12 18v3m-5 0h10',
-  mobile:'M6 2h12v20H6zM11 18h2',
   code:'M7 7l-5 5 5 5m10-10 5 5-5 5m-4-13-3 16',
   refresh:'M21 9a9 9 0 0 0-16-3l-2 3m0-6v6h6m-6 6a9 9 0 0 0 16 3l2-3m0 6v-6h-6',
   lock:'M5 10h14v12H5zm3 0V7a4 4 0 0 1 8 0v3m-4 5v2',
   edit:'M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4',
   check:'M4 13l5 5L20 6',
   music:'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0m11-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
-  camera:'M2 6h5l2-3h6l2 3h5v14H2zM16 13a4 4 0 1 0-8 0 4 4 0 1 0 8 0',
   palette:'M12 2a10 10 0 0 0 0 20c4 0-2-7 3-7h4c5 0 4-13-7-13zm-4 8h.2m4-3h.2m4 3h.2',
   globe:'M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20',
   copy:'M8 8h13v13H8zM16 5V3H3v13h2'
@@ -77,22 +74,23 @@ function dateLabel(value) {
 function label(r) { return r.title || r.filename || '未命名软件'; }
 function version(r) { return r.version ? (/^v/i.test(r.version) ? r.version : (/^\d/.test(r.version) ? 'v' : '') + r.version) : ''; }
 function ext(r) { return (r.ext || '').replace(/^\./,'').toUpperCase(); }
+function fileFacts(r) {
+  const lines=el('dl','fileLines');
+  for (const [name,value] of [['文件名',r.filename],['版本',version(r)],['文件大小',formattedSize(r.size)],
+    ['文件格式',ext(r)],['更新时间',dateLabel(r.modified)]]) {
+    const dd=el('dd',null,value || '未标注');
+    dd.dir='auto';
+    lines.append(el('dt',null,name),dd);
+  }
+  return lines;
+}
+const categories=new Map([
+  ['办公与文档',['file',0]], ['CAD与工程',['ruler',1]], ['多媒体',['music',3]], ['开发工具',['code',2]],
+  ['图像与设计',['palette',1]], ['网络与通信',['globe',4]], ['系统与装机',['screen',0]], ['游戏与娱乐',['game',3]]
+]);
 function logo(r) {
-  const input = label(r) + ' ' + (r.category || '') + ' ' + ext(r);
-  const candidates = [
-    [/photo|lightroom|image|照片|摄影|相机/i,'camera',0],
-    [/剪辑|video|影音|音乐|audio|player|ffmpeg|premiere|媒体/i,'music',3],
-    [/绘图|设计|illustrator|figma|blender|画图|素材/i,'palette',1],
-    [/开发|code|node|python|linux|github|java|docker|编程/i,'code',2],
-    [/浏览器|firefox|chrome|网络|联网|edge|网盘/i,'globe',4],
-    [/android|apk|ios|手机/i,'mobile',2],
-    [/文档|office|pdf|word|笔记/i,'file',0],
-    [/zip|rar|压缩|7z/i,'archive',1],
-    [/macos|dmg|pkg/i,'screen',3]
-  ];
-  const seed = [...label(r)].reduce((n, s) => (n + s.codePointAt(0)) % 5, 0);
-  const [,glyph,hue] = candidates.find(([re])=>re.test(input)) || [null,['box','screen','grid','box','archive'][seed],seed];
-  const tile = el('div','tile hue'+hue);
+  const [glyph,hue]=categories.get(r.category) || (/^(zip|rar|7z|iso|img)$/i.test(r.ext)?['archive',1]:['box',0]);
+  const tile=el('div','tile hue'+hue);
   tile.append(icon(glyph));
   return tile;
 }
@@ -182,46 +180,45 @@ async function writeShareLink(value) {
     }
   }
 }
-// Only links explicitly published by the server for the matching resource are eligible.
-function officialAction(r) {
-  const path='/official/'+r.id;
-  if (r.id!=='ef269ebb56c5dd8806709d067c3a1360' || r.officialDownload!==path) return null;
-  const link=action('官网下载（最新版）','primary','download',path);
-  link.target='_blank';
-  link.rel='noopener noreferrer';
+function downloadLink(r,compact=false) {
+  const id=encodeURIComponent(r.id);
+  const link=action('',compact?'quickDownload':'primary','download','/d/'+id);
+  const text=compact?'下载':'立即下载';
+  const caption=el('span',null,text);
+  link.append(caption);
+  if (compact) {
+    link.setAttribute('aria-label','下载 '+label(r));
+    link.title='下载 '+r.filename;
+  } else {
+    // Only warm an open, visible detail or share page.
+    setTimeout(()=>{
+      if (!link.isConnected || document.hidden || link.closest('[hidden],[aria-busy=true]')) return;
+      fetch('/api/resources/'+id+'/prepare',{method:'POST',cache:'no-store',redirect:'error',
+        credentials:'same-origin',referrerPolicy:'same-origin'}).catch(()=>{});
+    },200);
+  }
+  link.onclick=e=>{
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    if (link.hasAttribute('aria-busy')) return e.preventDefault();
+    link.setAttribute('aria-busy','true');
+    caption.textContent=compact?'连接中':'正在连接…';
+    setTimeout(()=>{link.removeAttribute('aria-busy');caption.textContent=text;},3200);
+  };
   return link;
 }
 function downloadActions(r) {
   const group=el('div','downloadActions');
   const ready=r.available===true;
-  const download=action(ready?'立即下载':'暂不可下载','primary','download',ready?'/d/'+encodeURIComponent(r.id):null);
-  if (ready) {
-    // Warm only a visible detail, never the result cards or a background tab.
-    let clicked = false;
-    setTimeout(()=>{
-      if (clicked || document.hidden || !download.isConnected || download.closest('[hidden]')) return;
-      fetch('/api/resources/'+encodeURIComponent(r.id)+'/prepare',{
-        method:'POST', cache:'no-store', redirect:'error', credentials:'same-origin',
-        referrerPolicy:'same-origin'
-      }).catch(()=>{}); // Optional. The normal link always works independently.
-    },200);
-    download.onclick = e=>{
-      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      if (download.hasAttribute('aria-busy')) {e.preventDefault();return;}
-      clicked = true;
-      download.setAttribute('aria-busy','true');
-      download.lastChild.textContent='正在连接…';
-      setTimeout(()=>{
-        download.removeAttribute('aria-busy');
-        download.lastChild.textContent='立即下载';
-      },3200);
-    };
-  } else download.disabled=true;
-  const official=officialAction(r);
-  if (ready || !official) group.append(download);
-  if (official) group.append(official,el('p','muted','官网提供最新版，可能与网盘存档版本不同。'));
-  if (!ready && official) group.append(el('p','muted','115 网盘直链暂不可用。'));
+  const download=ready ? downloadLink(r) : action('暂不可下载','primary','download');
+  if (!ready) download.disabled=true;
+  if (ready || !r.officialDownload) group.append(download);
+  if (r.officialDownload) {
+    const official=action('官网下载（最新版）','primary','download','/official/'+encodeURIComponent(r.id));
+    official.target='_blank';
+    official.rel='noopener noreferrer';
+    group.append(official,el('p','muted','官网提供最新版，可能与网盘存档版本不同。'));
+  }
   if (ready) group.append(el('p','muted','由网盘提供文件，可在浏览器下载列表中查看进度。'));
-  else if (!official) group.append(el('p','muted','暂时不能下载，仍可复制链接分享文件信息。'));
+  else if (!r.officialDownload) group.append(el('p','muted','暂时不能下载，仍可复制链接分享文件信息。'));
   return group;
 }

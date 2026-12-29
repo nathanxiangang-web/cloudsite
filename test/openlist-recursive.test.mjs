@@ -68,3 +68,28 @@ test('quick sync caches only confirmed empty leaves and full sync bypasses it',a
   assert.equal((await second.list())[0].filename,'later.exe');
   assert.deepEqual(calls,['/软件','/软件/empty']);
 });
+
+test('a transient failure retries only the affected page once and never retries permission errors',async()=>{
+  const calls=[];
+  let failure=503;
+  const source=openlist(config,'http://127.0.0.1:8787',async(url,req)=>{
+    const {page}=JSON.parse(req.body);
+    calls.push(page);
+    if (page===2 && failure) {
+      const status=failure;
+      if (status===503) failure=null;
+      return new Response(null,{status});
+    }
+    return Response.json({code:200,data:{total:2,content:[file(page+'.exe')]}});
+  });
+  const stats={};
+  assert.equal((await source.list({stats})).length,2);
+  assert.deepEqual(calls,[1,2,2]);
+  assert.equal(stats.requests,3);
+  for (const status of [403,504]) {
+    failure=status;
+    calls.length=0;
+    await assert.rejects(source.list());
+    assert.deepEqual(calls,status===403?[1,2]:[1,2,2]);
+  }
+});

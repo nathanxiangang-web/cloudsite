@@ -28,8 +28,6 @@ for line in lines:
         key,value=line.split('=',1)
         if key in vals: raise SystemExit('配置变量重复：'+key)
         vals[key]=value
-if not vals.get('OPENLIST_TOKEN','').strip():
-    raise SystemExit('请先填入站点专用 OPENLIST_TOKEN。')
 password=vals.get('ADMIN_PASSWORD','') or secrets.token_urlsafe(24)
 if len(password.strip())<12:
     raise SystemExit('ADMIN_PASSWORD 不得少于 12 个字符。')

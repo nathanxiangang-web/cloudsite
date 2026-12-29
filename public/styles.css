@@ -39,7 +39,7 @@ button {border:0;padding:0;background:none}
 button:disabled,select:disabled {opacity:.6;cursor:not-allowed}
 :focus-visible {outline:3px solid var(--blue);outline-offset:3px}
 #main:focus {outline:0}
-input,textarea {
+input,textarea,.setup select {
   display:block;width:100%;border:1px solid var(--border);border-radius:10px;
   background:var(--paper);padding:10px 13px;line-height:1.5;font-weight:400
 }
@@ -110,7 +110,7 @@ select option {background:var(--paper);color:var(--ink)}
 .cards {list-style:none;padding:0 20px}
 .resultRow {gap:10px}
 .resultRow+.resultRow {border-top:1px solid var(--line)}
-.card {display:grid;gap:20px;grid-template-columns:auto minmax(0,1fr) 58px 110px auto;align-items:center;min-width:0;flex:1;padding:17px 0;border-radius:10px}
+.card {display:grid;gap:20px;grid-template-columns:auto minmax(0,1fr) 58px 110px;align-items:center;min-width:0;flex:1;padding:17px 12px 17px 0;border-radius:10px}
 .cardCopy,.rowName,.rowMain {min-width:0}
 .cardCopy h3,.rowName>*,.tags span,.ext,.subtitle {
   display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
@@ -119,10 +119,11 @@ select option {background:var(--paper);color:var(--ink)}
 .subtitle,.fileMeta span+span {font-size:.8125rem;color:var(--muted);margin-top:4px}
 .fileMeta {display:grid;text-align:right;font-size:.875rem;font-variant-numeric:tabular-nums}
 .ext {font-weight:600;font-size:.75rem;letter-spacing:.015em;color:var(--muted);background:var(--bg);border-radius:6px;padding:2px 7px;justify-self:start;max-width:100%}
-.viewDetail {color:var(--blue);background:var(--pale);padding:6px 18px;border-radius:30px;font-size:.875rem;font-weight:600;margin-left:8px}
+.quickDownload {display:flex;align-items:center;justify-content:center;gap:7px;min-height:44px;width:92px;border-radius:12px;color:var(--blue);background:var(--pale);font-size:.875rem;font-weight:600}
+.quickDownload[aria-busy] {cursor:progress;opacity:.65}
 @media(hover:hover) {
   .card:hover h3 {color:var(--blue)}
-  .card:hover .viewDetail {background:var(--accent);color:white}
+  .quickDownload:hover {background:var(--accent);color:white}
 }
 .detailHero,.sourceFile,.rowMain {display:flex;align-items:center;gap:15px}
 .tile,.lock {width:52px;aspect-ratio:1;display:grid;place-items:center;border-radius:14px;flex:none}
@@ -159,11 +160,13 @@ select option {background:var(--paper);color:var(--ink)}
 .detailHero .tags {font-size:14px;color:var(--muted)}
 .detailHero .tags span+span {border-color:var(--line)}
 .split {display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,30%);gap:22px;align-items:start;margin-top:24px}
+.split aside .downloadActions {margin-top:14px}
 .paper {padding:30px}
 .prose {white-space:pre-line;margin:16px 0 30px;line-height:1.9;color:var(--muted)}
 .fileLines {margin-top:16px;display:grid;grid-template-columns:100px minmax(0,1fr);font-size:14px}
 .fileLines>* {padding:13px 0;border-top:1px solid var(--line);line-height:1.65}
 .fileLines dt {color:var(--muted)}
+.fileLines dd {font-variant-numeric:tabular-nums}
 aside .primary,aside .secondary,#login button {width:100%;margin-top:14px;min-height:48px}
 aside .muted {margin-top:20px}
 dialog {background:var(--paper);width:min(480px,94vw);padding:0;border:none;border-radius:20px;color:var(--ink);box-shadow:0 20px 80px #13284d40;max-height:90dvh}
@@ -176,17 +179,18 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 .toast {position:fixed;bottom:32px;left:50%;transform:translateX(-50%);width:max-content;max-width:90vw;box-shadow:0 5px 20px #10254a22;background:#172c55;color:white;padding:14px 20px;border-radius:12px;z-index:10}
 /* Independent management console */
 .adminHeader .bar {gap:22px}
+.adminHeader .toLibrary[hidden]+#logout {margin-left:auto;border:0}
 .adminTag,.toLibrary,#logout {color:var(--muted);font-size:14px}
 .adminTag,#logout {border-left:1px solid var(--line);padding-left:22px}
 .adminHeader .toLibrary:hover,#logout:hover {text-decoration:underline}
 .adminHeader button {min-height:44px}
 #login {margin:12vh auto 40px;max-width:410px;padding:36px}
 #sessionStatus {margin:50px auto;text-align:center}
-.lock {margin-bottom:18px}
+.lock {margin-bottom:18px;justify-content:center}
 .lock .lineIcon {width:25px;height:25px}
 .admin h1 {font-size:1.75rem;letter-spacing:-.5px;margin-bottom:6px}
 .admin label {display:block;font-size:14px;font-weight:600;min-width:0}
-.admin label input,.admin label textarea {margin-top:7px}
+.admin label :is(input,textarea,select) {margin-top:7px}
 #login label {margin-top:26px}
 .error {color:var(--error);font-size:14px;line-height:1.6}
 .error:not(:empty) {margin:14px 0}
@@ -222,11 +226,11 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 .admin .toggle {display:flex;gap:8px;margin-bottom:5px;width:fit-content;cursor:pointer}
 .toggle input {margin:0!important;width:18px;height:18px;accent-color:var(--blue);cursor:pointer}
 .formActions {justify-content:flex-end;gap:10px;border-top:1px solid var(--border);border-bottom:0;position:sticky;bottom:0}
-.adminHeader .bar {min-height:68px}
 .adminActions {flex-wrap:wrap;gap:10px}
 .adminActions button {font-size:.9375rem}
 .admin .adminTop h1 {margin-bottom:0;font-size:2rem}
-#dashboard:has(.setup:not([hidden])) {max-width:720px;margin-inline:auto}
+#adminSummary:not(:empty) {margin-top:6px}
+#dashboard:has(.setup:not([hidden])) {max-width:660px;margin-inline:auto}
 #steps {counter-reset:step;display:flex;align-items:center;padding:0;margin:0 auto 20px;gap:16px}
 #steps li {display:flex;gap:8px;align-items:center;flex:1;color:var(--muted);font-weight:500;font-size:.9375rem}
 #steps li::before {counter-increment:step;content:counter(step);display:grid;place-items:center;border-radius:50%;width:28px;aspect-ratio:1;background:var(--border);color:var(--ink);font-size:.875rem}
@@ -237,12 +241,21 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 #steps li:last-child {flex:none}
 .setup {margin-bottom:20px}
 .setup h2 {margin-bottom:6px}
-.setup>label,.setup details {margin-top:18px}
+.setup label,.setup details {margin-top:18px}
+.setup .formRow label {margin:0}
 .setup .muted {margin-top:6px}
 .setup summary {color:var(--blue);padding:10px 0;min-height:44px}
-.setup .adminActions {justify-content:end;gap:12px;border-top:1px solid var(--line);margin-top:20px;padding-top:20px}
+.setup select {text-overflow:ellipsis}
+.setup .adminActions {justify-content:end;gap:12px;border-top:1px solid var(--line);margin-top:24px;padding-top:20px}
 .setup .textBtn {margin-right:auto}
-#mappedRoot {font-size:1.0625rem;font-weight:600;overflow-wrap:anywhere;margin:12px 0}
+#verified {display:flex;align-items:center;gap:6px;overflow-wrap:anywhere}
+#publishMode {padding-left:26px}
+#connectionReport {overflow-wrap:anywhere}
+.setup:has(button:disabled) #connectionReport:not(:empty)::before {
+  content:"";display:inline-block;vertical-align:-2px;width:12px;height:12px;margin-right:8px;
+  border-radius:50%;border:2px solid var(--pale);border-top-color:var(--blue);animation:spin .8s linear infinite
+}
+@keyframes spin {to{transform:rotate(1turn)}}
 #connectionReport:not(:empty),#mappingWarning {margin:12px 0 0}
 .success {color:var(--positive)}
 #syncHint {padding:0 0 18px}
@@ -250,8 +263,8 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 @media(max-width:1000px) {
   #catalog {grid-template-columns:185px minmax(0,1fr);gap:16px}
   .chip {gap:8px;padding-inline:8px}
-  .card {gap:12px;grid-template-columns:auto minmax(0,1fr) 45px 96px auto}
-  .viewDetail {margin:0;padding-inline:12px}
+  .card {gap:12px;grid-template-columns:auto minmax(0,1fr) 45px 96px}
+  .quickDownload {width:80px}
   .cards {padding-inline:16px}
   .resultRow {gap:4px}
 }
@@ -262,11 +275,10 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   .resultsHeader .count {position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
   .split {grid-template-columns:minmax(0,1fr);gap:14px;margin-top:14px}
   .paper {padding:22px}
-  .split aside {grid-row:1;display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .split aside {grid-row:1;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px}
   .split aside h2 {display:none}
   .split aside>* {margin:0;min-width:0}
-  .split aside .muted {grid-column:1/-1}
-  .split aside .textBtn {justify-content:flex-start}
+  .split aside .downloadActions {grid-column:1/-1;margin:0}
   .adminPanel {padding:0 16px}
   .row {grid-template-columns:minmax(0,1fr) 96px 80px 60px;gap:12px}
   .headRow>span:nth-child(2),.rowCategory {display:none}
@@ -286,15 +298,16 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   h1,.admin .adminTop h1 {font-size:1.75rem}
   h2 {font-size:1.25rem}
   .cards {border-radius:16px;padding:0 0 0 12px}
-  .card {padding:14px 0;gap:3px 12px;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto}
+  .card {padding:14px 0;gap:3px 10px;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto}
   .cardCopy {display:contents}
-  .cardCopy h3 {font-size:1rem}
-  .subtitle,.viewDetail,.fileMeta span+span {display:none}
+  .cardCopy h3 {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;font-size:1rem;text-wrap:balance}
+  .subtitle,.quickDownload span,.fileMeta span+span {display:none}
+  .quickDownload {width:44px;background:none}
   .fileMeta {grid-column:2;grid-row:2;text-align:left;display:flex;gap:8px;color:var(--muted);font-size:.8125rem;padding-left:52px}
   .ext {grid-column:2;grid-row:2;font-size:.6875rem;max-width:48px}
   .tile {width:44px;border-radius:12px;grid-row:1/3}
   .tile .lineIcon {width:25px;height:25px}
-  .resultRow {padding-right:4px}
+  .resultRow {padding-right:4px;gap:0}
   .back {margin-top:12px}
   .detailHero {padding:20px;gap:15px}
   .detailHero h1 {font-size:1.375rem;letter-spacing:-.2px}
@@ -319,11 +332,12 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   #steps li::before {width:22px;font-size:.8125rem}
   #steps li:not(:last-child)::after {margin-left:0}
   .formRow {grid-template-columns:1fr;gap:14px}
-  .formRow,.setup>label,.setup details {margin-top:14px}
+  .formRow,.setup label,.setup details {margin-top:14px}
+  .setup .adminActions .primary {flex:1}
   #login {padding:24px}
   .adminPanel {padding:0 14px}
   .controls {padding:14px 0;gap:10px}
-  .admin input,.admin textarea {font-size:1rem}
+  .admin input,.admin textarea,.setup select {font-size:1rem}
   #tabs {gap:2px}
   #tabs button {font-size:.8125rem;padding:9px 8px;min-height:44px}
   .row {grid-template-columns:auto 1fr 60px;gap:5px 12px;padding:13px 0 5px}
@@ -342,7 +356,7 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   .setup .adminActions .textBtn {padding-inline:0}
 }
 @media (prefers-reduced-motion:reduce) {
-  * {transition:none!important}
+  *,*::before {transition:none!important;animation:none!important}
 }
 @media (prefers-contrast:more) {
   :root {--muted:var(--ink);--border:var(--ink);--line:var(--muted)}
@@ -356,7 +370,6 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 .downloadActions {display:grid;gap:10px;min-width:0}
 .downloadActions :is(.primary,.secondary,.muted) {margin:0}
 .downloadActions .primary:disabled {background:var(--line);color:var(--muted);opacity:1}
-.split aside .downloadActions {margin-top:14px}
 .split aside .textBtn {display:flex;min-height:44px}
 .sharePage {
   background:var(--bg);
@@ -381,10 +394,6 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 #sharedCategory {color:var(--muted);font-size:15px;line-height:1.7;font-variant-numeric:tabular-nums}
 .shareBody {display:grid;grid-template-columns:minmax(0,1fr) minmax(276px,36%);gap:5%;padding:36px 5% 40px}
 .shareBody h2,.shareCopy label {font-size:18px;font-weight:680;line-height:1.4}
-#sharedMeta {display:grid;grid-template-columns:5.8em minmax(0,1fr);margin-top:16px;font-size:14px}
-#sharedMeta>* {padding:12px 0;line-height:1.6;border-bottom:1px solid var(--line)}
-#sharedMeta dt {color:var(--muted)}
-#sharedMeta dd {font-variant-numeric:tabular-nums}
 #shareDescription {margin-top:26px}
 #shareDescription .prose {margin:10px 0 0}
 .shareGet {padding-left:clamp(22px,3vw,36px);border-left:1px solid var(--line)}
@@ -395,11 +404,6 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
 #shareLink {font:14px/1.5 Consolas,monospace;color:var(--muted);background:var(--bg);margin:12px 0}
 #copyHint {margin-top:8px}
 #shareState h1 {font-size:22px;margin-bottom:10px}
-@media(max-width:800px) {
-  .split aside .downloadActions {grid-column:1/-1;margin:0}
-  .split aside > .secondary {grid-column:1/-1}
-  .split aside .textBtn {min-height:44px}
-}
 @media(max-width:720px) {
   .shareHead,.shareFoot,.sharePage main {width:calc(100% - 28px)}
   .shareHead {padding:10px 2px;flex-wrap:wrap;gap:0 8px}
@@ -414,6 +418,5 @@ dialog::backdrop {background:#10234a66;backdrop-filter:blur(3px)}
   .shareCopy {padding:0;border:0;margin:16px 0 0}
   .shareCopy label {font-size:15px}
   #shareLink {font-size:16px;margin:8px 0}
-  #sharedMeta {margin-top:8px;grid-template-columns:5em minmax(0,1fr)}
   .shareFoot {padding:16px 0 24px}
 }

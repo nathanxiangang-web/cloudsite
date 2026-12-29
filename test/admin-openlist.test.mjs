@@ -2,10 +2,10 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {once} from 'node:events';
-import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+import {existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {request} from 'node:http';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {createHub} from '../server.mjs';
 
 const connection={url:'https://drive.example.com',username:'private-reader',root:'/软件',accountBase:''};
@@ -18,29 +18,38 @@ const file={name:'Editor.exe',is_dir:false,size:3456,modified:'2026-11-14T07:00:
 const optionsPath='/api/admin/openlist';
 const resourcesPath='/api/admin/resources';
 
-async function fixture(t) {
+async function fixture(t,env={}) {
   const dir=mkdtempSync(join(tmpdir(),'cloudsite-settings-'));
   const settingsFile=join(dir,'openlist-settings.json');
   const mock={calls:[],logins:[],paths:[],failDirectory:false,wait:null};
   async function provider(url,options) {
     mock.calls.push(url);
-    assert.equal(options.method,'POST');
     assert.equal(options.redirect,'error');
+    if (url===connection.url+'/api/me') {
+      assert.equal(options.method,'GET');
+      assert.equal(options.headers.Authorization,token);
+      return Response.json({code:200,data:{base_path:'/drive'}});
+    }
+    assert.equal(options.method,'POST');
     const body=JSON.parse(options.body);
-    if (url===connection.url+'/api/auth/login/hash') {
+    if (url===(env.OPENLIST_URL || connection.url)+'/api/auth/login/hash') {
       mock.logins.push(body);
       assert.equal(options.headers.Authorization,undefined);
       if (body.password!==digest(input.password) || body.username!==connection.username)
         return Response.json({code:401,message:diagnostic});
       return Response.json({code:200,data:{token}});
     }
-    assert.equal(url,connection.url+'/api/fs/list');
+    assert.ok(url.endsWith('/api/fs/list'));
     assert.equal(options.headers.Authorization,token);
     mock.paths.push(body.path);
     const wait=mock.wait;
     mock.wait=null;
     if (wait) await wait();
-    if (mock.failDirectory) return Response.json({code:403,message:diagnostic});
+    if (mock.failDirectory || body.path===mock.denied) return Response.json({code:403,message:diagnostic});
+    if (mock.entries) {
+      const content=mock.entries[body.path] ?? [];
+      return Response.json({code:200,data:{total:content.length,content}});
+    }
     // Both mappings contain the very same filename and metadata.
     return Response.json({code:200,data:{total:1,content:[file]}});
   }
@@ -49,7 +58,7 @@ async function fixture(t) {
   t.after(async()=>{await close(); rmSync(dir,{recursive:true,force:true});});
   async function restart() {
     await close();
-    server=createHub({STATE_DIR:dir,ADMIN_PASSWORD:adminPassword,CLOUDSITE_AUTO_PUBLISH:'true'},provider).server;
+    server=createHub({STATE_DIR:dir,ADMIN_PASSWORD:adminPassword,CLOUDSITE_AUTO_PUBLISH:'true',...env},provider).server;
     server.listen(0,'127.0.0.1');
     await once(server,'listening');
   }
@@ -69,7 +78,7 @@ async function fixture(t) {
     if (data?.password) secrets.push(data.password,digest(data.password));
     if (!path.startsWith('/api/admin/')) secrets.push(connection.username,connection.url);
     for (const secret of secrets) assert.ok(!response.includes(secret),method+' '+path+' exposed private data');
-    return {status:res.statusCode,body:res.headers['content-type']?.startsWith('application/json') ? JSON.parse(text) : null};
+    return {status:res.statusCode,body:res.headers['content-type']?.startsWith('application/json') ? JSON.parse(text) : text};
   }
   const login=async()=>assert.equal((await api('/api/admin/login','POST',{password:adminPassword})).status,200);
   const configure=(overrides={})=>api(optionsPath,'POST',{...input,...overrides});
@@ -88,7 +97,12 @@ async function fixture(t) {
 test('unconfigured hub starts empty and restricts setup to authenticated same-origin requests',async t=>{
   const {mock,api,login,configure,sync,catalog,settingsFile}=await fixture(t);
   assert.deepEqual(await catalog(),[]);
-  assert.equal((await api('/')).status,200);
+  for (const path of ['/','/index.html','/admin']) {
+    const page=await api(path);
+    assert.equal(page.status,200);
+    assert.match(page.body,/"firstRun":true/);
+    assert.match(page.body,/id="login"/);
+  }
   assert.equal((await api(resourcesPath)).status,401);
   assert.equal((await api('/api/admin/sync')).status,401);
   assert.equal((await configure()).status,401);
@@ -162,7 +176,7 @@ test('failed login, denied directories and test-only changes leave live and save
 });
 
 test('switching mappings isolates identical names, edits and short links, then restores the original index',async t=>{
-  const {api,configure,sync,publish,catalog}=await fixture(t);
+  const {api,configure,publish,catalog}=await fixture(t);
   const {id,shareCode}=await publish();
   assert.equal((await api(resourcesPath+'/'+id,'PATCH',{title:'Manually edited'})).status,200);
   const original=await catalog();
@@ -170,9 +184,8 @@ test('switching mappings isolates identical names, edits and short links, then r
   assert.equal((await api('/s/'+shareCode)).status,200);
   const changed=await configure({root:'/备份',password:''});
   assert.equal(changed.status,200);
-  assert.equal(changed.body.setup.synced,false);
-  assert.deepEqual(await catalog(),[]);
-  assert.equal((await sync()).body.visible,1);
+  assert.equal(changed.body.setup.synced,true);
+  assert.equal(changed.body.result.visible,1);
   const [other]=await catalog();
   assert.notEqual(other.id,id);
   assert.notEqual(other.shareCode,shareCode);
@@ -203,4 +216,88 @@ test('configuration and sync exclude conflicting writes, and logout cancels an i
     assert.equal((await pending).status,start===sync ? 200 : 401);
   }
   assert.equal(saved(),before);
+});
+
+test('guided setup previews folders privately, syncs once and keeps publication preferences after restart', async t=>{
+  const {login,configure,mock,api,catalog,restart,settingsFile,saved}=await fixture(t);
+  await login();
+  const folder=name=>({name,is_dir:true});
+  mock.entries={'/':[folder('工具'),folder('.private'),file],'/工具':[file,{...file,name:'说明.MD'}]};
+  const options={root:'/',detectBase:true,autoPublish:false,skipMarkdown:true};
+  const preview=await configure({...options,testOnly:true,preview:true});
+  assert.deepEqual(preview.body,{total:3,accountBase:'/drive',root:'/',folders:['/工具'],more:false});
+  assert.equal(existsSync(settingsFile),false);
+  const savedSetup=await configure({...options,root:'/工具',sync:true});
+  assert.equal(savedSetup.body.setup.synced,true);
+  assert.deepEqual(savedSetup.body.result,{count:1,skipped:1});
+  assert.equal(JSON.parse(saved()).accountBase,'/drive');
+  assert.deepEqual(await catalog(),[]);
+  await restart();
+  assert.doesNotMatch((await api('/')).body,/firstRun|\/admin/);
+  assert.equal((await api(resourcesPath)).status,401);
+  await login();
+  const {setup,resources}= (await api(resourcesPath)).body;
+  assert.equal(setup.autoPublish,false);
+  assert.equal(resources.length,1);
+  const updated=await configure({...options,root:'/工具',password:'',autoPublish:true,sync:true,mappingId:setup.mappingId});
+  assert.equal(updated.body.result,null,'no rescan on same mapping');
+  assert.equal((await api(resourcesPath+'/'+resources[0].id+'?mapping='+setup.mappingId,'PATCH',{visible:true})).status,409);
+  assert.equal((await configure({...options,mappingId:setup.mappingId})).status,409);
+  assert.deepEqual(await catalog(),[]);
+  assert.equal((await api('/api/admin/sync','POST')).body.visible,1);
+  assert.equal((await catalog())[0].filename,file.name);
+});
+
+test('a failing recursive switch leaves the old settings, edits and short links live', async t=>{
+  const {api,publish,mock,configure,saved,catalog,restart}=await fixture(t);
+  const {shareCode,id}=await publish();
+  await api(resourcesPath+'/'+id,'PATCH',{title:'Keep me'});
+  const before=saved(), original=await catalog();
+  mock.entries={'/new':[{name:'blocked',is_dir:true},file]};
+  mock.denied='/new/blocked';
+  const result=await configure({root:'/new'});
+  assert.equal(result.status,502);
+  assert.ok(mock.paths.includes(mock.denied));
+  assert.equal(saved(),before);
+  assert.deepEqual(await catalog(),original);
+  await restart();
+  assert.deepEqual(await catalog(),original);
+  assert.equal((await api('/api/shares/'+shareCode)).body.title,'Keep me');
+});
+
+test('legacy login migrates in place and preserves catalog, edits and aliases without its file', async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'cloudsite-legacy-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const path=join(dir,'login.json');
+  writeFileSync(path,JSON.stringify({username:input.username,password:digest(input.password)}));
+  const legacy={OPENLIST_URL:'https://pan.netioi.com',OPENLIST_LOGIN_FILE:path,OPENLIST_TOKEN:token,OPENLIST_NATIVE_302:'true',
+    OPENLIST_ACCOUNT_BASE:'/115网盘/CloudSite',OPENLIST_ROOT:'/115网盘/CloudSite/软件',OPENLIST_RECURSIVE:'true'};
+  const {api,login,sync,configure,catalog,restart}=await fixture(t,legacy);
+  assert.doesNotMatch((await api('/')).body,/firstRun/);
+  await login();
+  await sync();
+  const [{id}]=await catalog();
+  await api(resourcesPath+'/'+id,'PATCH',{title:'Legacy title'});
+  const old=await catalog();
+  const {connection}= (await api(resourcesPath)).body.setup;
+  assert.equal((await configure({...connection,password:'',sync:true})).status,200);
+  rmSync(path);
+  await restart();
+  assert.deepEqual(await catalog(),old);
+  assert.equal((await api('/api/shares/'+old[0].shareCode)).body.title,'Legacy title');
+});
+
+test('software-only sync keeps private images and documents out of the index, even with automatic publication',async t=>{
+  const {login,configure,mock,catalog,settingsFile,restart}=await fixture(t);
+  await login();
+  mock.entries={'/软件':['app.EXE','os.img','update.msu','readme.md','personal.jpg','photo.PNG'].map(name=>({...file,name}))};
+  const {body}=await configure({softwareOnly:true,sync:true});
+  assert.equal(body.result.visible,3);
+  assert.equal(body.result.skipped,3);
+  assert.equal(body.setup.connection.softwareOnly,true);
+  await restart();
+  assert.deepEqual((await catalog()).map(r=>r.filename),['app.EXE','os.img','update.msu']);
+  const dir=dirname(settingsFile);
+  const raw=readFileSync(join(dir,readdirSync(dir).find(s=>s.startsWith('catalog-'))),'utf8');
+  assert.doesNotMatch(raw,/personal|readme|photo/);
 });

@@ -5,13 +5,12 @@ services:
       dockerfile: deploy/Dockerfile
     init: true
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8787:8787"
+    network_mode: host
     env_file:
-      - .env
+      - path: .env
+        format: raw
     environment:
-      HOST: 0.0.0.0
-      PORT: 8787
+      HOST: 127.0.0.1
       STATE_DIR: /var/lib/software-hub
     volumes:
       - ./state:/var/lib/software-hub

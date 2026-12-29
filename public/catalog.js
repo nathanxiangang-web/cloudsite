@@ -14,8 +14,6 @@ const stale = () => Date.now()-loadedAt > 60_000;
 const pageSize = 24;
 const search=$('#search'), order=$('#sort'), picker=$('#category');
 let preference=['size','title','modified'].includes(params.get('sort')) ? params.get('sort') : '';
-const categoryIcons=new Map([['办公与文档','file'],['CAD与工程','ruler'],['多媒体','music'],['开发工具','code'],
-  ['图像与设计','palette'],['网络与通信','globe'],['系统与装机','screen'],['游戏与娱乐','game']]);
 const filters=new Map();
 
 $('#help').onclick = ()=>$('#guide').showModal();
@@ -39,14 +37,14 @@ function selectCategory(key) {
   submitQuery();
 }
 function renderFilters(data) {
-  const categories = [...new Set(data.map(r=>r.category).filter(Boolean))].sort(byTitle.compare);
-  if (category && !categories.includes(category)) categories.push(category);
+  const names = [...new Set(data.map(r=>r.category).filter(Boolean))].sort(byTitle.compare);
+  if (category && !names.includes(category)) names.push(category);
   $('#filters').replaceChildren();
   picker.replaceChildren();
   filters.clear();
-  for (const key of ['',...categories]) {
+  for (const key of ['',...names]) {
     const name=key || '全部软件';
-    const button=action('','chip',key ? categoryIcons.get(key) || 'folder' : 'grid');
+    const button=action('','chip',key ? categories.get(key)?.[0] || 'folder' : 'grid');
     const count=el('span','quantity');
     button.append(el('span','filterName',name),count);
     button.onclick=()=>selectCategory(key);
@@ -110,12 +108,14 @@ function card(r) {
   copy.append(heading,el('p','subtitle',subtitle.join(' · ') || r.filename));
   const info=el('div','fileMeta');
   info.append(el('span',null,formattedSize(r.size)),el('span',null,dateLabel(r.modified)));
-  a.append(logo(r),copy,el('span','ext',ext(r) || '文件'),info,el('span','viewDetail','查看'));
+  a.append(logo(r),copy,el('span','ext',ext(r) || '文件'),info);
   const share=action('','iconBtn','copy');
   share.title='复制分享链接';
   share.setAttribute('aria-label','复制 '+label(r)+' 的分享链接');
   share.onclick=()=>{$('#shareName').textContent=label(r);copyLink(shareUrl(r));};
-  row.append(a,share);
+  row.append(a);
+  if (r.available===true) row.append(downloadLink(r,true));
+  row.append(share);
   return row;
 }
 function renderList() {
@@ -233,22 +233,15 @@ async function detail(id, item) {
     info.append(tags);
     top.append(logo(r),info);
     const split=el('div','split'), overview=el('div','paper'), sidebar=el('aside','paper');
-    const lines=el('dl','fileLines');
-    for (const [k,v] of [['文件名',r.filename],['版本',version(r)],['文件大小',formattedSize(r.size)],['文件格式',ext(r)],['更新日期',dateLabel(r.modified)]]) {
-      lines.append(el('dt',null,k),el('dd',null,v || '未标注'));
-    }
     if (r.description) overview.append(el('h2',null,'软件介绍'),el('p','prose',r.description));
-    overview.append(el('h2',null,'文件信息'),lines);
-    const button=action('分享','secondary','copy');
+    overview.append(el('h2',null,'文件信息'),fileFacts(r));
+    const button=action('复制分享链接','secondary','copy');
     button.onclick=()=>{
       $('#shareName').textContent=label(r);
       copyLink(shareUrl(r));
     };
     const preview=action('打开分享页','textBtn','share',shareUrl(r));
     sidebar.append(el('h2',null,'获取软件'),downloadActions(r),button,preview);
-    const tips = action('查看下载说明','textBtn');
-    tips.onclick=()=>$('#guide').showModal();
-    sidebar.append(tips);
     split.append(overview,sidebar);
     root.replaceChildren(back,top,split);
   } catch(err) {

@@ -87,6 +87,10 @@ test('public list/detail distinguish official downloads, honor hiding, and keep 
   const info = await (await call(detail)).json();
   assert.equal(info.officialDownload,publisher);
   assert.equal(info.available,false);
+  const redirect=await call('/official/'+id);
+  assert.equal(redirect.status,302);
+  assert.equal(redirect.headers.get('Location'),publisher);
+  assert.equal((await call('/official/'+otherId)).status,404);
   assert.equal((await call(detail,'HEAD')).status,200);
   for(const p of ['/d/'+id,'/s/'+id]) {
     const res = await call(p,'HEAD');
@@ -101,6 +105,7 @@ test('public list/detail distinguish official downloads, honor hiding, and keep 
   cookie = undefined;
   assert.equal((await call(detail)).status,404);
   assert.equal((await call(detail,'HEAD')).status,404);
+  assert.equal((await call('/official/'+id)).status,404);
   assert.deepEqual((await (await call('/api/resources')).json()).resources.map(x=>x.id),[otherId]);
 });
 
